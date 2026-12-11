@@ -7,6 +7,8 @@ microsegundos, y cada alerta dice *por qué* se detuvo, en español claro, para 
 [![Security](https://github.com/poke1896/sentinela/actions/workflows/security.yml/badge.svg)](https://github.com/poke1896/sentinela/actions/workflows/security.yml)
 [![Container](https://github.com/poke1896/sentinela/actions/workflows/container.yml/badge.svg)](https://github.com/poke1896/sentinela/actions/workflows/container.yml)
 
+**Demo en vivo:** https://sentinela-cr.vercel.app (español / English)
+
 ![Panel de Sentinela](docs/screenshot.png)
 
 Incluye un simulador de un día de compras en Costa Rica (supermercados, sodas, gasolineras, cajeros, compras en
