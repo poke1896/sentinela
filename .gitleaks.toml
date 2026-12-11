@@ -4,7 +4,7 @@ title = "sentinela gitleaks config"
 useDefault = true
 
 # Test fixtures only; production keys come from environment variables.
-[[allowlists]]
+[allowlist]
 description = "test fixture secrets"
 regexes = [
   '''test-api-key-[0-9a-f]+''',
