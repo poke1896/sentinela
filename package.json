@@ -1,0 +1,43 @@
+{
+  "name": "sentinela",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real-time, explainable card fraud detection for Costa Rica: rules engine, live dashboard, labelled simulator with precision/recall evaluation.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:web": "tsx scripts/build-web.ts",
+    "dev": "npm run build:web && tsx watch src/main.ts",
+    "build": "npm run build:web && tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "typecheck": "npm run build:web && tsc --noEmit && tsc -p tsconfig.web.json",
+    "lint": "npm run build:web && eslint .",
+    "test": "npm run build:web && vitest run",
+    "test:coverage": "npm run build:web && vitest run --coverage",
+    "evaluate": "tsx scripts/evaluate.ts",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@fontsource-variable/bricolage-grotesque": "5.3.1",
+    "@fontsource/atkinson-hyperlegible": "5.3.1",
+    "@types/node": "24.19.4",
+    "@vitest/coverage-v8": "5.1.2",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "eslint-plugin-security": "4.2.1",
+    "globals": "17.15.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}

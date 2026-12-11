@@ -1,0 +1,37 @@
+version: 2
+# cooldown: wait 7 days before proposing a freshly published version, so a
+# hijacked/malicious release is usually caught and yanked before it reaches us
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: development
+    # Major versions are upgraded on purpose, not by a bot: TypeScript 7 is not yet
+    # supported by typescript-eslint, and a major bump needs its own review.
+    ignore:
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # Stay on the Node LTS line the runtime image uses (odd majors like 25 are not LTS).
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

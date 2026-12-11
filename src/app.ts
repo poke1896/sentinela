@@ -1,0 +1,239 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { Hono, type Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { requestId } from 'hono/request-id'
+import { secureHeaders } from 'hono/secure-headers'
+import { streamSSE } from 'hono/streaming'
+import type { Config } from './config.js'
+import { FraudEngine } from './engine/engine.js'
+import { MemoryProfileStore } from './engine/profile.js'
+import { RISKY_MCC, RULES, THRESHOLDS } from './engine/rules.js'
+import { TransactionSchema } from './engine/types.js'
+import { rateLimit } from './http/rateLimit.js'
+import { ExchangeRateProvider } from './integrations/exchange-rate.js'
+import { WebhookNotifier } from './integrations/webhook.js'
+import { evaluate, type Evaluation } from './sim/evaluate.js'
+import { Simulator } from './sim/simulator.js'
+import { assets, fonts } from './web/assets.generated.js'
+
+type Env = { Variables: { requestId: string } }
+
+export interface AppDeps {
+  config: Config
+  engine: FraudEngine
+  exchange: ExchangeRateProvider
+  notifier: WebhookNotifier | undefined
+  /** Live demo stream tuning (tests shorten it). */
+  stream?: { maxDurationMs?: number; warmup?: number; maxConcurrent?: number }
+}
+
+export function buildDeps(config: Config, fetchFn: typeof fetch = fetch): AppDeps {
+  const exchange = new ExchangeRateProvider({
+    fallback: config.usdCrcFallback,
+    fetch: fetchFn,
+    ...(config.exchangeRateUrl ? { url: config.exchangeRateUrl } : {}),
+  })
+  const engine = new FraudEngine({ store: new MemoryProfileStore(config.maxCards), usdToCrc: exchange.rate })
+  const notifier = config.webhook
+    ? new WebhookNotifier({
+        url: config.webhook.url,
+        format: config.webhook.format,
+        fetch: fetchFn,
+        ...(config.webhook.secret ? { secret: config.webhook.secret } : {}),
+      })
+    : undefined
+  return { config, engine, exchange, notifier }
+}
+
+const digest = (s: string) => createHash('sha256').update(s).digest()
+
+function clientIp(c: Context, trustProxy: boolean): string {
+  if (trustProxy) {
+    const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
+    if (forwarded) return forwarded
+  }
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming
+  return incoming?.socket?.remoteAddress ?? 'unknown'
+}
+
+export function createApp(deps: AppDeps): Hono<Env> {
+  const { config, engine, exchange, notifier } = deps
+  const app = new Hono<Env>()
+  const keyDigests = config.apiKeys.map(digest)
+
+  app.use(requestId())
+  const common = {
+    strictTransportSecurity: 'max-age=63072000; includeSubDomains; preload',
+    crossOriginResourcePolicy: 'same-origin',
+    referrerPolicy: 'no-referrer',
+  } as const
+  const apiHeaders = secureHeaders({ ...common, contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } })
+  const pageHeaders = secureHeaders({
+    ...common,
+    contentSecurityPolicy: {
+      defaultSrc: ["'none'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:'],
+      fontSrc: ["'self'"],
+      connectSrc: ["'self'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
+      frameAncestors: ["'none'"],
+    },
+  })
+  const pagePaths = new Set(['/', '/app.js', '/app.css'])
+  app.use((c, next) => (pagePaths.has(c.req.path) || c.req.path.startsWith('/fonts/') ? pageHeaders(c, next) : apiHeaders(c, next)))
+  app.use(bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: 'payload_too_large' }, 413) }))
+
+  const perClient = rateLimit({
+    limit: 600,
+    windowMs: 60_000,
+    keyOf: (c) => c.req.header('x-api-key') ? `key:${digest(c.req.header('x-api-key') ?? '').toString('hex')}` : `ip:${clientIp(c, config.trustProxy)}`,
+  })
+
+  // ---- Dashboard (assets embedded at build time) ----
+  const serveAsset = (asset: { body: string; etag: string }, type: string, cache: string) => (c: Context) => {
+    c.header('ETag', asset.etag)
+    c.header('Cache-Control', cache)
+    if (c.req.header('if-none-match') === asset.etag) return c.body(null, 304)
+    c.header('Content-Type', type)
+    return c.body(asset.body)
+  }
+  app.get('/', serveAsset(assets.html, 'text/html; charset=utf-8', 'no-cache'))
+  app.get('/app.js', serveAsset(assets.js, 'text/javascript; charset=utf-8', 'public, max-age=300'))
+  app.get('/app.css', serveAsset(assets.css, 'text/css; charset=utf-8', 'public, max-age=300'))
+  const fontBytes = new Map(Object.entries(fonts).map(([name, f]) => [name, { bytes: Buffer.from(f.base64, 'base64'), etag: f.etag }]))
+  app.get('/fonts/:name', (c) => {
+    const font = fontBytes.get(c.req.param('name'))
+    if (!font) return c.json({ error: 'not_found' }, 404)
+    c.header('ETag', font.etag)
+    c.header('Cache-Control', 'public, max-age=31536000, immutable')
+    if (c.req.header('if-none-match') === font.etag) return c.body(null, 304)
+    c.header('Content-Type', 'font/woff2')
+    return c.body(new Uint8Array(font.bytes))
+  })
+
+  app.get('/health', (c) =>
+    c.json({
+      status: 'ok',
+      trackedCards: engine.trackedCards,
+      exchangeRate: exchange.current,
+      webhook: notifier ? { delivered: notifier.delivered, failed: notifier.failed, dropped: notifier.dropped } : null,
+    }),
+  )
+
+  app.get('/v1/rules', (c) =>
+    c.json({
+      thresholds: { review: THRESHOLDS.review, block: THRESHOLDS.block },
+      rules: RULES.map((r) => ({ id: r.id, description: r.description })),
+      riskyMerchantCategories: RISKY_MCC,
+      parameters: THRESHOLDS,
+    }),
+  )
+
+  app.get('/v1/exchange-rate', async (c) => {
+    if (exchange.isStale()) await exchange.refresh()
+    c.header('Cache-Control', 'public, max-age=300')
+    return c.json(exchange.current)
+  })
+
+  // ---- Scoring API ----
+  app.post('/v1/transactions', perClient, async (c) => {
+    if (keyDigests.length === 0 && config.env === 'production') {
+      return c.json({ error: 'scoring_disabled', message: 'Configure API_KEYS to enable scoring in production' }, 503)
+    }
+    if (keyDigests.length > 0) {
+      const given = digest(c.req.header('x-api-key') ?? '')
+      // Compare digests (fixed length) in constant time against every key, no early exit
+      let ok = false
+      for (const k of keyDigests) ok = timingSafeEqual(k, given) || ok
+      if (!ok) return c.json({ error: 'invalid_api_key' }, 401)
+    }
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'invalid_json' }, 400)
+    }
+    const parsed = TransactionSchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: 'invalid_transaction', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 422)
+    }
+    const assessment = engine.assess(parsed.data)
+    if (notifier) void notifier.notify(parsed.data, assessment)
+    c.header('Cache-Control', 'no-store')
+    return c.json(assessment)
+  })
+
+  // ---- Offline evaluation against labelled simulated data ----
+  let cachedEvaluation: Evaluation | undefined
+  app.get('/v1/evaluation', (c) => {
+    cachedEvaluation ??= evaluate(2026, 20_000)
+    c.header('Cache-Control', 'public, max-age=3600')
+    return c.json(cachedEvaluation)
+  })
+
+  // ---- Live demo: a simulated card network scored in real time (Server-Sent Events) ----
+  const streamCfg = { maxDurationMs: 50_000, warmup: 4_000, maxConcurrent: 40, ...deps.stream }
+  let openStreams = 0
+  const streamLimit = rateLimit({ limit: 30, windowMs: 60_000, keyOf: (c) => `sse:${clientIp(c, config.trustProxy)}` })
+
+  app.get('/v1/stream', streamLimit, (c) => {
+    if (openStreams >= streamCfg.maxConcurrent) return c.json({ error: 'too_many_streams' }, 503)
+    const seed = Math.min(1_000_000, Math.max(1, Math.trunc(Number(c.req.query('seed')) || 1)))
+    const perSecond = Math.min(20, Math.max(1, Math.trunc(Number(c.req.query('rate')) || 5)))
+    c.header('Cache-Control', 'no-store')
+    c.header('X-Accel-Buffering', 'no')
+
+    return streamSSE(c, async (stream) => {
+      openStreams += 1
+      let closed = false
+      stream.onAbort(() => {
+        closed = true
+      })
+      try {
+        // Each viewer gets an isolated network, so nobody sees (or pollutes) anyone else's data
+        const sim = new Simulator({ seed, fraudRate: 0.03 })
+        const demoEngine = new FraudEngine({ usdToCrc: exchange.rate })
+        for (let i = 0; i < streamCfg.warmup; i++) demoEngine.assess(sim.next().tx)
+
+        const started = Date.now()
+        let id = 0
+        while (!closed && Date.now() - started < streamCfg.maxDurationMs) {
+          const ev = sim.next()
+          const a = demoEngine.assess(ev.tx)
+          await stream.writeSSE({
+            event: 'tx',
+            id: String(++id),
+            data: JSON.stringify({
+              id: ev.tx.id,
+              at: ev.tx.timestamp,
+              card: ev.last4,
+              merchant: ev.tx.merchant.name,
+              city: ev.tx.location?.city ?? null,
+              country: ev.tx.country,
+              channel: ev.tx.channel,
+              amountCrc: a.amountCrc,
+              score: a.score,
+              decision: a.decision,
+              reasons: a.hits.map((h) => h.reason),
+              truth: { fraud: ev.fraud, scenario: ev.scenario },
+            }),
+          })
+          await stream.sleep(1000 / perSecond)
+        }
+        if (!closed) await stream.writeSSE({ event: 'end', data: JSON.stringify({ nextSeed: (seed % 1_000_000) + 1 }) })
+      } finally {
+        openStreams -= 1
+      }
+    })
+  })
+
+  app.notFound((c) => c.json({ error: 'not_found' }, 404))
+  app.onError((err, c) => {
+    console.error(JSON.stringify({ event: 'unhandled_error', message: err.message, requestId: c.get('requestId') }))
+    return c.json({ error: 'internal_error' }, 500)
+  })
+  return app
+}
