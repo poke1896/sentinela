@@ -14,6 +14,8 @@ línea) con cinco tipos de ataque inyectados y etiquetados. Como se sabe cuáles
 **medir** qué tan bien funciona el motor, y una regla que empeore los resultados rompe el pipeline.
 
 > Todos los datos son simulados. No hay tarjetas reales ni datos personales.
+>
+> Autor: [Adrián Valverde Elizondo](https://pokedev-ops.pro/), ver más proyectos en mi portafolio.
 
 ## Resultados
 
@@ -178,4 +180,4 @@ api/index.ts       entrada para Vercel
 
 ---
 
-Hecho por Adrián Valverde Elizondo. Licencia MIT.
+Hecho por **Adrián Valverde Elizondo**. Más proyectos en mi portafolio: [pokedev-ops.pro](https://pokedev-ops.pro/).
