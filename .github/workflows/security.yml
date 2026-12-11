@@ -22,9 +22,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The CLI scans every commit on every run (the action only scans the pushed range,
+      # which breaks on a repository's first push).
+      - name: gitleaks (all commits)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            git /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1
 
   sast:
     name: SAST (Semgrep OWASP / Node rules)
