@@ -180,4 +180,10 @@ api/index.ts       entrada para Vercel
 
 ---
 
+## Licencia
+
+Código publicado para lectura y evaluación. **Todos los derechos reservados**: no se permite usarlo, copiarlo ni
+desplegarlo sin autorización escrita (ver [LICENSE](LICENSE)). Para licencias comerciales o pilotos, escríbame desde
+mi portafolio.
+
 Hecho por **Adrián Valverde Elizondo**. Más proyectos en mi portafolio: [pokedev-ops.pro](https://pokedev-ops.pro/).

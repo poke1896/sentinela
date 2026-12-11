@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Real-time, explainable card fraud detection for Costa Rica: rules engine, live dashboard, labelled simulator with precision/recall evaluation.",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "engines": {
     "node": ">=22"
