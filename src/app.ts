@@ -126,7 +126,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get('/v1/rules', (c) =>
     c.json({
       thresholds: { review: THRESHOLDS.review, block: THRESHOLDS.block },
-      rules: RULES.map((r) => ({ id: r.id, description: r.description })),
+      rules: RULES.map((r) => ({ id: r.id, description: r.description, descriptionEn: r.descriptionEn })),
       riskyMerchantCategories: RISKY_MCC,
       parameters: THRESHOLDS,
     }),
@@ -218,6 +218,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
               score: a.score,
               decision: a.decision,
               reasons: a.hits.map((h) => h.reason),
+              reasonsEn: a.hits.map((h) => h.reasonEn),
               truth: { fraud: ev.fraud, scenario: ev.scenario },
             }),
           })

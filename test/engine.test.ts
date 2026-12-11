@@ -106,6 +106,7 @@ describe('rules', () => {
     const a = e.assess(tx({ at, amount: 900_000 }))
     expect(a.hits.map((h) => h.rule)).toContain('amount_anomaly')
     expect(a.hits[0]?.reason).toMatch(/veces el gasto típico/)
+    expect(a.hits[0]?.reasonEn).toMatch(/times the usual spend/)
   })
 
   it('needs enough history before judging amounts', () => {

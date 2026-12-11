@@ -93,7 +93,7 @@ code { font-family: Consolas, 'Cascadia Code', monospace; font-size: 0.9em; back
   font: inherit; font-size: 0.875rem; border: 0; cursor: pointer; border-radius: 999px; padding: 6px 14px;
   background: transparent; color: var(--tinta-suave);
 }
-.speed button[aria-checked='true'] { background: var(--nube); color: var(--tinta); box-shadow: 0 1px 2px rgba(29, 43, 68, 0.12); }
+.speed button[aria-checked='true'], .speed button[aria-pressed='true'] { background: var(--nube); color: var(--tinta); box-shadow: 0 1px 2px rgba(29, 43, 68, 0.12); }
 .pause { background: var(--tinta); color: #fff; padding: 8px 16px; }
 .pause[aria-pressed='true'] { background: var(--tarjeta); }
 

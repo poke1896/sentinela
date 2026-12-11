@@ -76,7 +76,7 @@ const blocked: Assessment = {
   cardId: tx.cardId,
   score: 80,
   decision: 'block',
-  hits: [{ rule: 'night_cash', points: 40, reason: 'Retiro de ₡250 000 en cajero a las 02:00 de la madrugada' }],
+  hits: [{ rule: 'night_cash', points: 40, reason: 'Retiro de ₡250 000 en cajero a las 02:00 de la madrugada', reasonEn: '₡250,000 ATM withdrawal at 02:00 a.m.' }],
   amountCrc: 250_000,
   evaluatedAt: '2026-12-10T08:00:00Z',
 }

@@ -42,6 +42,8 @@ export interface RuleHit {
   points: number
   /** Human readable explanation, in Spanish, shown to the fraud analyst. */
   reason: string
+  /** The same explanation in English. */
+  reasonEn: string
 }
 
 export interface Assessment {

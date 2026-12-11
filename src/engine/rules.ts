@@ -22,6 +22,9 @@ export const RISKY_MCC: Readonly<Record<string, string>> = {
   '4829': 'envío de dinero',
   '5967': 'ventas directas por internet',
 }
+const RISKY_MCC_EN = new Map(
+  Object.entries({ '7995': 'gambling and casinos', '6051': 'crypto and quasi-cash', '4829': 'money transfers', '5967': 'online direct marketing' }),
+)
 
 export interface RuleContext {
   tx: Transaction
@@ -33,10 +36,12 @@ export interface RuleContext {
 export interface Rule {
   id: RuleId
   description: string
+  descriptionEn: string
   evaluate(ctx: RuleContext): RuleHit | null
 }
 
 const crc = (n: number) => `₡${Math.round(n).toLocaleString('es-CR')}`
+const crcEn = (n: number) => `₡${Math.round(n).toLocaleString('en-US')}`
 
 const COUNTRY_NAMES = new Map(
   Object.entries({
@@ -45,30 +50,37 @@ const COUNTRY_NAMES = new Map(
   }),
 )
 const countryName = (code: string) => COUNTRY_NAMES.get(code) ?? code
+const COUNTRY_NAMES_EN = new Map(
+  Object.entries({
+    CR: 'Costa Rica', US: 'the United States', PA: 'Panama', NI: 'Nicaragua', MX: 'Mexico', CO: 'Colombia',
+    NG: 'Nigeria', RO: 'Romania', VN: 'Vietnam', BR: 'Brazil', RU: 'Russia', CN: 'China',
+  }),
+)
+const countryNameEn = (code: string) => COUNTRY_NAMES_EN.get(code) ?? code
 
 const velocity: Rule = {
   id: 'velocity',
   description: 'Muchas transacciones de la misma tarjeta en pocos minutos.',
+  descriptionEn: 'Many transactions on the same card within a few minutes.',
   evaluate({ profile, at }) {
     const { windowMin, warnCount, highCount, blockCount } = THRESHOLDS.velocity
     const since = at - windowMin * 60_000
     const count = profile.recent.filter((r) => r.at >= since).length + 1
-    if (count >= blockCount) {
-      return { rule: 'velocity', points: 75, reason: `${count} transacciones en ${windowMin} minutos` }
+    const points = count >= blockCount ? 75 : count >= highCount ? 60 : count >= warnCount ? 40 : 0
+    if (points === 0) return null
+    return {
+      rule: 'velocity',
+      points,
+      reason: `${count} transacciones en ${windowMin} minutos`,
+      reasonEn: `${count} transactions in ${windowMin} minutes`,
     }
-    if (count >= highCount) {
-      return { rule: 'velocity', points: 60, reason: `${count} transacciones en ${windowMin} minutos` }
-    }
-    if (count >= warnCount) {
-      return { rule: 'velocity', points: 40, reason: `${count} transacciones en ${windowMin} minutos` }
-    }
-    return null
   },
 }
 
 const amountAnomaly: Rule = {
   id: 'amount_anomaly',
   description: 'Monto muy por encima de lo que esta tarjeta gasta normalmente (puntaje z en escala logarítmica).',
+  descriptionEn: 'An amount far above what this card usually spends (z-score on a log scale).',
   evaluate({ profile, amountCrc }) {
     const stats = profile.logAmount
     if (stats.count < THRESHOLDS.amount.minHistory) return null
@@ -80,6 +92,7 @@ const amountAnomaly: Rule = {
       rule: 'amount_anomaly',
       points,
       reason: `Monto ${crc(amountCrc)} es ${(amountCrc / typical).toLocaleString('es-CR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} veces el gasto típico (${crc(typical)})`,
+      reasonEn: `Amount ${crcEn(amountCrc)} is ${(amountCrc / typical).toFixed(1)} times the usual spend (${crcEn(typical)})`,
     }
   },
 }
@@ -87,6 +100,7 @@ const amountAnomaly: Rule = {
 const impossibleTravel: Rule = {
   id: 'impossible_travel',
   description: 'Dos compras presenciales tan lejos y tan seguidas que nadie podría viajar entre ellas.',
+  descriptionEn: 'Two in-person purchases so far apart and so close in time that nobody could travel between them.',
   evaluate({ tx, profile, at }) {
     const last = profile.lastPresent
     if (!tx.location || tx.channel === 'ecommerce' || !last) return null
@@ -102,6 +116,7 @@ const impossibleTravel: Rule = {
       rule: 'impossible_travel',
       points: 50,
       reason: `Compra en ${tx.location.city ?? countryName(tx.country)} ${minutes} min después de una en ${last.city ?? 'otra ciudad'} (${Math.round(km)} km, ${Math.round(kmh)} km/h)`,
+      reasonEn: `Purchase in ${tx.location.city ?? countryNameEn(tx.country)} ${minutes} min after one in ${last.city ?? 'another city'} (${Math.round(km)} km, ${Math.round(kmh)} km/h)`,
     }
   },
 }
@@ -109,6 +124,7 @@ const impossibleTravel: Rule = {
 const cardTesting: Rule = {
   id: 'card_testing',
   description: 'Cobros diminutos seguidos para probar si una tarjeta robada funciona, y luego un cobro grande.',
+  descriptionEn: 'Tiny back-to-back charges to test whether a stolen card works, followed by a big one.',
   evaluate({ profile, at, amountCrc }) {
     const { microCrc, windowMin, minMicro, cashOutCrc } = THRESHOLDS.cardTesting
     const since = at - windowMin * 60_000
@@ -118,10 +134,16 @@ const cardTesting: Rule = {
         rule: 'card_testing',
         points: 55,
         reason: `Cobro de ${crc(amountCrc)} justo después de ${micro} cobros de prueba menores a ${crc(microCrc)}`,
+        reasonEn: `${crcEn(amountCrc)} charge right after ${micro} test charges under ${crcEn(microCrc)}`,
       }
     }
     if (amountCrc < microCrc && micro + 1 >= minMicro) {
-      return { rule: 'card_testing', points: 40, reason: `${micro + 1} cobros menores a ${crc(microCrc)} en ${windowMin} minutos` }
+      return {
+        rule: 'card_testing',
+        points: 40,
+        reason: `${micro + 1} cobros menores a ${crc(microCrc)} en ${windowMin} minutos`,
+        reasonEn: `${micro + 1} charges under ${crcEn(microCrc)} in ${windowMin} minutes`,
+      }
     }
     return null
   },
@@ -130,6 +152,7 @@ const cardTesting: Rule = {
 const newCountry: Rule = {
   id: 'new_country',
   description: 'Primera transacción de la tarjeta en un país donde nunca se ha usado.',
+  descriptionEn: 'The card’s first transaction in a country where it has never been used.',
   evaluate({ tx, profile, amountCrc }) {
     if (profile.approvedCount < THRESHOLDS.newCountry.minHistory || profile.countries.has(tx.country)) return null
     const big = tx.channel === 'ecommerce' && amountCrc >= THRESHOLDS.newCountry.bigAbroadCrc
@@ -139,6 +162,9 @@ const newCountry: Rule = {
       reason: big
         ? `Primera compra en línea desde ${countryName(tx.country)}, por ${crc(amountCrc)}`
         : `Primera vez que la tarjeta se usa en ${countryName(tx.country)}`,
+      reasonEn: big
+        ? `First online purchase from ${countryNameEn(tx.country)}, for ${crcEn(amountCrc)}`
+        : `First time the card is used in ${countryNameEn(tx.country)}`,
     }
   },
 }
@@ -146,17 +172,30 @@ const newCountry: Rule = {
 const nightCash: Rule = {
   id: 'night_cash',
   description: 'Retiro en cajero o compra grande de madrugada (hora de Costa Rica).',
+  descriptionEn: 'An ATM withdrawal or a big purchase in the small hours (Costa Rica time).',
   evaluate({ tx, amountCrc }) {
     const { fromHour, toHour, bigCrc, atmCashCrc } = THRESHOLDS.night
     const hour = costaRicaHour(tx.timestamp)
     if (hour < fromHour || hour >= toHour) return null
-    const at = `a las ${String(hour).padStart(2, '0')}:00 de la madrugada`
+    const hh = String(hour).padStart(2, '0')
+    const at = `a las ${hh}:00 de la madrugada`
+    const atEn = `at ${hh}:00 a.m.`
     if (tx.channel === 'atm' && amountCrc >= atmCashCrc) {
-      return { rule: 'night_cash', points: 40, reason: `Retiro de ${crc(amountCrc)} en cajero ${at}` }
+      return {
+        rule: 'night_cash',
+        points: 40,
+        reason: `Retiro de ${crc(amountCrc)} en cajero ${at}`,
+        reasonEn: `${crcEn(amountCrc)} ATM withdrawal ${atEn}`,
+      }
     }
     if (tx.channel === 'atm' || amountCrc >= bigCrc) {
-      const what = tx.channel === 'atm' ? 'Retiro en cajero' : 'Compra grande'
-      return { rule: 'night_cash', points: 15, reason: `${what} ${at}` }
+      const atm = tx.channel === 'atm'
+      return {
+        rule: 'night_cash',
+        points: 15,
+        reason: `${atm ? 'Retiro en cajero' : 'Compra grande'} ${at}`,
+        reasonEn: `${atm ? 'ATM withdrawal' : 'Big purchase'} ${atEn}`,
+      }
     }
     return null
   },
@@ -165,21 +204,33 @@ const nightCash: Rule = {
 const riskyMerchant: Rule = {
   id: 'risky_merchant',
   description: 'Comercio de una categoría donde el dinero sale rápido y es difícil de recuperar.',
+  descriptionEn: 'A merchant category where money leaves fast and is hard to recover.',
   evaluate({ tx }) {
     const label = RISKY_MCC[tx.merchant.mcc]
     if (!label) return null
-    return { rule: 'risky_merchant', points: 15, reason: `Comercio de ${label} (MCC ${tx.merchant.mcc})` }
+    return {
+      rule: 'risky_merchant',
+      points: 15,
+      reason: `Comercio de ${label} (MCC ${tx.merchant.mcc})`,
+      reasonEn: `${RISKY_MCC_EN.get(tx.merchant.mcc) ?? label} merchant (MCC ${tx.merchant.mcc})`,
+    }
   },
 }
 
 const newDevice: Rule = {
   id: 'new_device',
   description: 'Compra en línea grande desde un dispositivo que la tarjeta nunca había usado.',
+  descriptionEn: 'A big online purchase from a device this card has never used.',
   evaluate({ tx, profile, amountCrc }) {
     if (tx.channel !== 'ecommerce' || !tx.deviceId) return null
     if (profile.devices.size === 0 || profile.approvedCount < THRESHOLDS.newDevice.minHistory) return null
     if (profile.devices.has(tx.deviceId) || amountCrc < THRESHOLDS.newDevice.bigCrc) return null
-    return { rule: 'new_device', points: 15, reason: `Dispositivo nuevo para una compra de ${crc(amountCrc)}` }
+    return {
+      rule: 'new_device',
+      points: 15,
+      reason: `Dispositivo nuevo para una compra de ${crc(amountCrc)}`,
+      reasonEn: `New device for a ${crcEn(amountCrc)} purchase`,
+    }
   },
 }
 

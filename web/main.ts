@@ -13,6 +13,7 @@ interface LiveTx {
   score: number
   decision: Decision
   reasons: string[]
+  reasonsEn?: string[]
   truth: { fraud: boolean; scenario: string | null }
 }
 
@@ -24,16 +25,69 @@ interface Evaluation {
   latencyMicros: { p50: number }
 }
 
-// ------------------------------------------------------------------ words
+// ------------------------------------------------------------------ words (Spanish / English)
 
-const SCENARIO = new Map<string, string>(Object.entries({
+type Lang = 'es' | 'en'
+
+const ES = {
+  docTitle: 'Sentinela: cuidamos cada compra con tarjeta',
+  skip: 'Saltar al contenido', logo: 'Sentinela, inicio', speed: 'Velocidad de la simulación', langGroup: 'Idioma',
+  slow: 'Tranquilo', normal: 'Normal', fast: 'Rápido', pause: 'Pausar', resume: 'Continuar',
+  fxTitle: 'Tipo de cambio de referencia (venta) que publica el Ministerio de Hacienda. Las compras en dólares se convierten con este valor.',
+  h1: 'Cuidamos cada compra en menos de un parpadeo.',
+  lede: 'Sentinela revisa cada pago con tarjeta en el momento en que ocurre. Si algo no cuadra, lo detiene y explica por qué, en palabras que cualquier persona entiende.',
+  last100: 'Las últimas 100 compras', approved: 'Aprobadas', toReview: 'Para revisar', blocked: 'Bloqueadas',
+  liveTitle: 'Compras en este momento', casesTitle: 'Casos que Sentinela atajó',
+  casesNote: 'Cada caso trae sus motivos. Como los datos son simulados, también sabemos si de verdad era fraude.',
+  noCases: 'Todavía no hay nada sospechoso. Las compras normales pasan sin que nadie lo note.',
+  proofTitle: '¿Cómo sabemos que funciona?',
+  proofNote: 'Pusimos a prueba a Sentinela con 20 000 compras simuladas en las que ya sabíamos cuáles eran fraude.',
+  rulesTitle: 'Qué revisa Sentinela en cada compra',
+  madeBy: 'Diseñado y desarrollado por', portfolio: 'Ver más proyectos en mi portafolio',
+  simulated: 'Todos los datos son simulados: aquí no hay tarjetas reales.', devs: 'Para desarrolladores:', github: 'Ver el código en GitHub',
+  opening: 'Abriendo la simulación de un día de compras en Costa Rica…',
+  connecting: 'Conectando', live: 'En vivo', reconnecting: 'Reconectando', paused: 'En pausa',
+  fxLoading: 'Dólar hoy: consultando…', fxToday: 'Dólar hoy: ', fxHacienda: ', según Hacienda', fxFallback: ' (valor de respaldo)', fxOffline: 'Dólar hoy: sin conexión con Hacienda',
+  calculating: 'Calculando resultados…',
+}
+type Words = typeof ES
+const EN: Words = {
+  docTitle: 'Sentinela: keeping every card payment safe',
+  skip: 'Skip to content', logo: 'Sentinela, home', speed: 'Simulation speed', langGroup: 'Language',
+  slow: 'Calm', normal: 'Normal', fast: 'Fast', pause: 'Pause', resume: 'Resume',
+  fxTitle: 'Reference (selling) exchange rate published by Costa Rica’s Ministry of Finance. Purchases in US dollars are converted with this value.',
+  h1: 'We check every purchase in the blink of an eye.',
+  lede: 'Sentinela reviews each card payment the moment it happens. If something doesn’t add up, it stops it and explains why, in words anyone can understand.',
+  last100: 'The last 100 purchases', approved: 'Approved', toReview: 'To review', blocked: 'Blocked',
+  liveTitle: 'Purchases right now', casesTitle: 'Cases Sentinela caught',
+  casesNote: 'Every case comes with its reasons. Because the data is simulated, we also know whether it really was fraud.',
+  noCases: 'Nothing suspicious yet. Normal purchases go through without anyone noticing.',
+  proofTitle: 'How do we know it works?',
+  proofNote: 'We tested Sentinela on 20,000 simulated purchases where we already knew which ones were fraud.',
+  rulesTitle: 'What Sentinela checks on every purchase',
+  madeBy: 'Designed and built by', portfolio: 'See more projects in my portfolio',
+  simulated: 'All data is simulated: there are no real cards here.', devs: 'For developers:', github: 'View the code on GitHub',
+  opening: 'Opening the simulation of a day of shopping in Costa Rica…',
+  connecting: 'Connecting', live: 'Live', reconnecting: 'Reconnecting', paused: 'Paused',
+  fxLoading: 'US dollar today: loading…', fxToday: 'US dollar today: ', fxHacienda: ', per the Ministry of Finance', fxFallback: ' (fallback value)', fxOffline: 'US dollar today: Ministry of Finance unavailable',
+  calculating: 'Calculating results…',
+}
+
+const SCENARIO_ES = new Map<string, string>(Object.entries({
   card_testing: 'Cobros de prueba con una tarjeta robada',
   account_takeover: 'Alguien entró a la cuenta para comprar en línea',
   cloned_card: 'Tarjeta clonada usada en otra ciudad',
   stolen_card_spree: 'Tarjeta robada usada en varias tiendas seguidas',
   night_atm: 'Retiros grandes de madrugada',
 }))
-const RULE_TITLE = new Map<string, string>(Object.entries({
+const SCENARIO_EN = new Map<string, string>(Object.entries({
+  card_testing: 'Test charges on a stolen card',
+  account_takeover: 'Someone took over the account to shop online',
+  cloned_card: 'Cloned card used in another city',
+  stolen_card_spree: 'Stolen card used in several shops in a row',
+  night_atm: 'Big ATM withdrawals in the small hours',
+}))
+const RULE_TITLE_ES = new Map<string, string>(Object.entries({
   velocity: 'Demasiadas compras seguidas',
   amount_anomaly: 'Un monto fuera de lo normal',
   impossible_travel: 'Viajes imposibles',
@@ -43,11 +97,59 @@ const RULE_TITLE = new Map<string, string>(Object.entries({
   risky_merchant: 'Comercios de alto riesgo',
   new_device: 'Un teléfono o computadora nuevo',
 }))
-const COUNTRY: Record<string, string> = {
+const RULE_TITLE_EN = new Map<string, string>(Object.entries({
+  velocity: 'Too many purchases in a row',
+  amount_anomaly: 'An unusual amount',
+  impossible_travel: 'Impossible travel',
+  card_testing: 'Test charges',
+  new_country: 'A country where it was never used',
+  night_cash: 'Activity in the small hours',
+  risky_merchant: 'High-risk merchants',
+  new_device: 'A new phone or computer',
+}))
+const COUNTRY_ES = new Map<string, string>(Object.entries({
   CR: 'Costa Rica', US: 'Estados Unidos', PA: 'Panamá', NI: 'Nicaragua', NG: 'Nigeria',
   RO: 'Rumania', VN: 'Vietnam', BR: 'Brasil', RU: 'Rusia', CN: 'China',
+}))
+const COUNTRY_EN = new Map<string, string>(Object.entries({
+  CR: 'Costa Rica', US: 'the United States', PA: 'Panama', NI: 'Nicaragua', NG: 'Nigeria',
+  RO: 'Romania', VN: 'Vietnam', BR: 'Brazil', RU: 'Russia', CN: 'China',
+}))
+/** Merchant categories come from the simulator in Spanish. */
+const MERCHANT_EN = new Map<string, string>(Object.entries({
+  'Supermercado': 'Supermarket', 'Soda y restaurante': 'Diner and restaurant', 'Gasolinera': 'Gas station',
+  'Farmacia': 'Pharmacy', 'Tienda de ropa': 'Clothing store', 'Ferretería': 'Hardware store',
+  'Transporte por aplicación': 'Ride-hailing', 'Servicios públicos': 'Utilities', 'Streaming y suscripciones': 'Streaming and subscriptions',
+  'Tienda en línea': 'Online store', 'Cajero automático': 'ATM', 'Tienda de electrónica': 'Electronics store',
+  'Casa de cambio cripto': 'Crypto exchange', 'Envío de dinero': 'Money transfer', 'Apuestas en línea': 'Online betting',
+  'Ventas directas': 'Direct sales', 'Tienda digital': 'Digital store',
+}))
+const VERDICT_ES: Record<Decision, string> = { approve: 'Aprobada', review: 'Para revisar', block: 'Bloqueada' }
+const VERDICT_EN: Record<Decision, string> = { approve: 'Approved', review: 'To review', block: 'Blocked' }
+
+const LANG_KEY = 'sentinela-lang'
+function initialLang(): Lang {
+  const fromUrl = new URLSearchParams(location.search).get('lang')
+  if (fromUrl === 'es' || fromUrl === 'en') return fromUrl
+  try {
+    const saved = localStorage.getItem(LANG_KEY)
+    if (saved === 'es' || saved === 'en') return saved
+  } catch {
+    /* storage blocked */
+  }
+  return navigator.language.toLowerCase().startsWith('es') ? 'es' : 'en'
 }
-const VERDICT: Record<Decision, string> = { approve: 'Aprobada', review: 'Para revisar', block: 'Bloqueada' }
+let lang: Lang = initialLang()
+const w = (): Words => (lang === 'es' ? ES : EN)
+const scenarioName = (key: string) => (lang === 'es' ? SCENARIO_ES : SCENARIO_EN).get(key) ?? key
+const ruleTitle = (id: string) => (lang === 'es' ? RULE_TITLE_ES : RULE_TITLE_EN).get(id) ?? id
+const countryName = (code: string) => (lang === 'es' ? COUNTRY_ES : COUNTRY_EN).get(code) ?? code
+const merchantName = (name: string) => (lang === 'es' ? name : (MERCHANT_EN.get(name) ?? name))
+const verdict = (d: Decision) => {
+  const v = lang === 'es' ? VERDICT_ES : VERDICT_EN
+  return d === 'approve' ? v.approve : d === 'review' ? v.review : v.block
+}
+const locale = () => (lang === 'es' ? 'es-CR' : 'en-US')
 
 // ------------------------------------------------------------------ icons (stroke paths)
 
@@ -79,11 +181,11 @@ function icon(name: string): SVGSVGElement {
 // ------------------------------------------------------------------ helpers
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const num = (n: number) => Math.round(n).toLocaleString('es-CR')
+const num = (n: number) => Math.round(n).toLocaleString(locale())
 const colones = (n: number) => `₡${num(n)}`
-const percent = (x: number) => `${(x * 100).toLocaleString('es-CR', { maximumFractionDigits: 1 })} %`
+const percent = (x: number) => `${(x * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })}${lang === 'es' ? ' %' : '%'}`
 const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString('es-CR', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Costa_Rica' })
+  new Date(iso).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit', timeZone: 'America/Costa_Rica' })
 
 /** Tiny DOM builder: text always goes through textContent, never innerHTML. */
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -98,18 +200,24 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 function where(t: LiveTx): string {
-  if (t.channel === 'ecommerce') return `en línea desde ${COUNTRY[t.country] ?? t.country}`
-  return t.city ? `en ${t.city}` : `en ${COUNTRY[t.country] ?? t.country}`
+  if (t.channel === 'ecommerce') return lang === 'es' ? `en línea desde ${countryName(t.country)}` : `online from ${countryName(t.country)}`
+  return `in ${t.city ?? countryName(t.country)}`.replace(/^in /, lang === 'es' ? 'en ' : 'in ')
 }
 
 // ------------------------------------------------------------------ state
 
 const stats = { total: 0, fraudStoppedCrc: 0 }
 const last100: Decision[] = []
+const feedItems: LiveTx[] = []
+const caseItems: LiveTx[] = []
 let rate = 8
 let seed = Math.floor(Math.random() * 900_000) + 1
 let paused = false
+let status: 'connecting' | 'live' | 'reconnecting' | 'paused' = 'connecting'
 let source: EventSource | null = null
+let fx: { rate: number; source: string } | null | 'offline' = null
+let evaluation: Evaluation | null | 'error' = null
+let rules: { thresholds: { review: number; block: number }; rules: { id: string; description: string; descriptionEn?: string }[] } | null = null
 
 // ------------------------------------------------------------------ rendering
 
@@ -133,47 +241,70 @@ function renderHundred(): void {
   $('n-block').textContent = String(count('block'))
   dots.setAttribute(
     'aria-label',
-    `De las últimas ${last100.length} compras: ${count('approve')} aprobadas, ${count('review')} para revisar y ${count('block')} bloqueadas`,
+    last100.length === 0
+      ? lang === 'es' ? 'Aún no hay compras' : 'No purchases yet'
+      : lang === 'es'
+        ? `De las últimas ${last100.length} compras: ${count('approve')} aprobadas, ${count('review')} para revisar y ${count('block')} bloqueadas`
+        : `Of the last ${last100.length} purchases: ${count('approve')} approved, ${count('review')} to review and ${count('block')} blocked`,
   )
 }
 
 function renderSummary(): void {
-  const parts: (Node | string)[] = ['En esta sesión revisamos ', el('b', {}, `${num(stats.total)} compras`)]
-  if (stats.fraudStoppedCrc > 0) parts.push(' y detuvimos ', el('b', {}, colones(stats.fraudStoppedCrc)), ' en intentos de fraude.')
-  else parts.push('. Todavía no aparece ningún fraude.')
+  if (stats.total === 0) {
+    $('summary').textContent = w().opening
+    return
+  }
+  const es = lang === 'es'
+  const parts: (Node | string)[] = [es ? 'En esta sesión revisamos ' : 'This session we checked ', el('b', {}, `${num(stats.total)} ${es ? 'compras' : 'purchases'}`)]
+  if (stats.fraudStoppedCrc > 0) {
+    parts.push(es ? ' y detuvimos ' : ' and stopped ', el('b', {}, colones(stats.fraudStoppedCrc)), es ? ' en intentos de fraude.' : ' in fraud attempts.')
+  } else parts.push(es ? '. Todavía no aparece ningún fraude.' : '. No fraud has shown up yet.')
   $('summary').replaceChildren(...parts)
 }
 
-function addToFeed(t: LiveTx): void {
-  const feed = $('feed')
-  const row = el(
+function feedRow(t: LiveTx): HTMLLIElement {
+  const card = lang === 'es' ? `Tarjeta terminada en ${t.card}` : `Card ending in ${t.card}`
+  return el(
     'li',
     { class: t.decision },
     el('span', { class: 'icon' }, icon(t.channel)),
-    el('span', { class: 'what' }, el('strong', {}, t.merchant), el('span', {}, `Tarjeta terminada en ${t.card}, ${where(t)}, ${time(t.at)}`)),
-    el('span', { class: 'money' }, colones(t.amountCrc), el('small', {}, el('span', { class: `verdict ${t.decision}` }, VERDICT[t.decision]))),
+    el('span', { class: 'what' }, el('strong', {}, merchantName(t.merchant)), el('span', {}, `${card}, ${where(t)}, ${time(t.at)}`)),
+    el('span', { class: 'money' }, colones(t.amountCrc), el('small', {}, el('span', { class: `verdict ${t.decision}` }, verdict(t.decision)))),
   )
-  feed.prepend(row)
-  while (feed.children.length > 9) feed.lastElementChild?.remove()
 }
 
-function addCase(t: LiveTx): void {
-  const list = $('cases')
-  $('no-cases').hidden = true
-  const verb = t.decision === 'block' ? 'Bloqueamos' : 'Apartamos para revisión'
+function caseCard(t: LiveTx, fresh: boolean): HTMLLIElement {
+  const es = lang === 'es'
+  const verb = t.decision === 'block' ? (es ? 'Bloqueamos' : 'We blocked') : es ? 'Apartamos para revisión' : 'We set aside for review'
+  const what = es
+    ? `${verb} un cobro de ${colones(t.amountCrc)} en ${merchantName(t.merchant).toLowerCase()} ${where(t)}`
+    : `${verb} a ${colones(t.amountCrc)} charge at ${merchantName(t.merchant).toLowerCase()} ${where(t)}`
+  const detail = es
+    ? `Tarjeta terminada en ${t.card}, ${time(t.at)}, con nivel de riesgo ${t.score} de 100. Por qué:`
+    : `Card ending in ${t.card}, ${time(t.at)}, risk level ${t.score} out of 100. Why:`
+  const reasons = es ? t.reasons : (t.reasonsEn ?? t.reasons)
   const truth = t.truth.fraud
-    ? el('p', { class: 'truth fraud' }, `Resultado: era fraude. ${SCENARIO.get(t.truth.scenario ?? '') ?? ''}.`)
-    : el('p', { class: 'truth legit' }, 'Resultado: era el cliente. Una persona lo confirma en segundos y la compra sigue.')
-  const item = el(
+    ? el('p', { class: 'truth fraud' }, `${es ? 'Resultado: era fraude.' : 'Outcome: it was fraud.'} ${scenarioName(t.truth.scenario ?? '')}.`)
+    : el('p', { class: 'truth legit' }, es
+        ? 'Resultado: era el cliente. Una persona lo confirma en segundos y la compra sigue.'
+        : 'Outcome: it was the customer. A person confirms it in seconds and the purchase goes through.')
+  return el(
     'li',
-    { class: `case enter ${t.decision}` },
-    el('h3', {}, `${verb} un cobro de ${colones(t.amountCrc)} en ${t.merchant.toLowerCase()} ${where(t)}`),
-    el('p', {}, `Tarjeta terminada en ${t.card}, ${time(t.at)}, con nivel de riesgo ${t.score} de 100. Por qué:`),
-    el('ul', {}, ...t.reasons.map((r) => el('li', {}, r))),
+    { class: `case ${fresh ? 'enter ' : ''}${t.decision}` },
+    el('h3', {}, what),
+    el('p', {}, detail),
+    el('ul', {}, ...reasons.map((r) => el('li', {}, r))),
     truth,
   )
-  list.prepend(item)
-  while (list.children.length > 4) list.lastElementChild?.remove()
+}
+
+function renderFeed(): void {
+  $('feed').replaceChildren(...feedItems.map(feedRow))
+}
+
+function renderCases(fresh = false): void {
+  $('no-cases').hidden = caseItems.length > 0
+  $('cases').replaceChildren(...caseItems.map((t, i) => caseCard(t, fresh && i === 0)))
 }
 
 // ------------------------------------------------------------------ live stream
@@ -185,28 +316,42 @@ function onTx(t: LiveTx): void {
   if (last100.length > 100) last100.shift()
   renderHundred()
   renderSummary()
-  addToFeed(t)
-  if (t.decision !== 'approve') addCase(t)
+  feedItems.unshift(t)
+  if (feedItems.length > 9) feedItems.pop()
+  $('feed').prepend(feedRow(t))
+  while ($('feed').children.length > 9) $('feed').lastElementChild?.remove()
+  if (t.decision !== 'approve') {
+    caseItems.unshift(t)
+    if (caseItems.length > 4) caseItems.pop()
+    renderCases(true)
+  }
 }
 
-function setStatus(on: boolean, text: string): void {
+function renderStatus(): void {
   const chip = $('live')
-  chip.classList.toggle('on', on)
+  chip.classList.toggle('on', status === 'live')
   const label = chip.querySelector('.label')
+  const words = w()
+  const text = status === 'live' ? words.live : status === 'paused' ? words.paused : status === 'reconnecting' ? words.reconnecting : words.connecting
   if (label) label.textContent = text
+}
+
+function setStatus(s: typeof status): void {
+  status = s
+  renderStatus()
 }
 
 function connect(): void {
   source?.close()
   source = new EventSource(`/v1/stream?seed=${seed}&rate=${rate}`)
-  source.addEventListener('open', () => setStatus(true, 'En vivo'))
+  source.addEventListener('open', () => setStatus('live'))
   source.addEventListener('tx', (e) => onTx(JSON.parse((e as MessageEvent<string>).data) as LiveTx))
   // Each stream lasts about 50 seconds (friendly to serverless hosting); then a new simulated day begins
   source.addEventListener('end', (e) => {
     seed = (JSON.parse((e as MessageEvent<string>).data) as { nextSeed: number }).nextSeed
     if (!paused) connect()
   })
-  source.addEventListener('error', () => setStatus(false, 'Reconectando'))
+  source.addEventListener('error', () => setStatus('reconnecting'))
 }
 
 for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-rate]')) {
@@ -219,13 +364,16 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-rate]')) {
 }
 
 const pauseBtn = $<HTMLButtonElement>('pause')
+function renderPause(): void {
+  pauseBtn.textContent = paused ? w().resume : w().pause
+  pauseBtn.setAttribute('aria-pressed', String(paused))
+}
 pauseBtn.addEventListener('click', () => {
   paused = !paused
-  pauseBtn.textContent = paused ? 'Continuar' : 'Pausar'
-  pauseBtn.setAttribute('aria-pressed', String(paused))
+  renderPause()
   if (paused) {
     source?.close()
-    setStatus(false, 'En pausa')
+    setStatus('paused')
   } else {
     seed += 1
     connect()
@@ -234,15 +382,23 @@ pauseBtn.addEventListener('click', () => {
 
 // ------------------------------------------------------------------ static sections
 
-async function loadExchangeRate(): Promise<void> {
-  const fx = $('fx')
-  try {
-    const r = (await (await fetch('/v1/exchange-rate')).json()) as { rate: number; source: string }
-    const value = `₡${r.rate.toLocaleString('es-CR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    fx.replaceChildren('Dólar hoy: ', el('strong', {}, value), r.source === 'hacienda' ? ', según Hacienda' : ' (valor de respaldo)')
-  } catch {
-    fx.textContent = 'Dólar hoy: sin conexión con Hacienda'
+function renderFx(): void {
+  const box = $('fx')
+  if (fx === null) box.textContent = w().fxLoading
+  else if (fx === 'offline') box.textContent = w().fxOffline
+  else {
+    const value = `₡${fx.rate.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    box.replaceChildren(w().fxToday, el('strong', {}, value), fx.source === 'hacienda' ? w().fxHacienda : w().fxFallback)
   }
+}
+
+async function loadExchangeRate(): Promise<void> {
+  try {
+    fx = (await (await fetch('/v1/exchange-rate')).json()) as { rate: number; source: string }
+  } catch {
+    fx = 'offline'
+  }
+  renderFx()
 }
 
 /** Widths are set through the CSSOM: the page's CSP forbids inline style attributes. */
@@ -254,63 +410,148 @@ function bar(fraction: number): HTMLElement {
   return b
 }
 
-async function loadEvaluation(): Promise<void> {
+function renderEvaluation(): void {
   const box = $('eval')
-  try {
-    const ev = (await (await fetch('/v1/evaluation')).json()) as Evaluation
-    const fact = (big: string, small: string) => el('div', { class: 'fact' }, el('strong', {}, big), el('span', {}, small))
-    const perThousand = ev.flagged.falsePositiveRate * 1000
-    const attacks = el(
-      'div',
-      { class: 'attacks' },
-      el('h3', {}, 'Ataques detenidos, por tipo'),
-      ...Object.entries(ev.byScenario).map(([key, s]) =>
-        el(
-          'div',
-          { class: 'attack' },
-          el('span', {}, SCENARIO.get(key) ?? key),
-          el('span', { class: 'track', role: 'img', 'aria-label': `${percent(s.attackRate)} detenidos` }, bar(s.attackRate)),
-          el('em', {}, percent(s.attackRate)),
-        ),
-      ),
-      el(
-        'p',
-        { class: 'muted' },
-        `Contando compra por compra, marca el ${percent(ev.flagged.recall)} de las fraudulentas: las primeras compras de un ataque se parecen mucho a las normales. ` +
-          `Cada decisión tarda unos ${ev.latencyMicros.p50.toLocaleString('es-CR')} microsegundos.`,
-      ),
-    )
-    box.replaceChildren(
-      fact(`${Math.round(ev.attacks.rate * 100)} de 100`, 'ataques se detienen antes de terminar'),
-      fact(percent(ev.money.rate), 'del dinero que intentaron robar queda protegido'),
-      fact(`${Math.round(ev.flagged.precision * 10)} de 10`, 'alertas son fraude de verdad'),
-      fact(`${perThousand < 1 ? 'Menos de 1' : num(perThousand)} de 1000`, 'clientes honestos reciben una alerta por error'),
-      attacks,
-    )
-  } catch {
-    box.replaceChildren(el('p', { class: 'empty' }, 'No se pudieron cargar los resultados. Recargue la página para intentarlo de nuevo.'))
+  const es = lang === 'es'
+  if (evaluation === null) {
+    box.replaceChildren(el('p', { class: 'muted' }, w().calculating))
+    return
   }
+  if (evaluation === 'error') {
+    box.replaceChildren(el('p', { class: 'empty' }, es
+      ? 'No se pudieron cargar los resultados. Recargue la página para intentarlo de nuevo.'
+      : 'The results could not be loaded. Reload the page to try again.'))
+    return
+  }
+  const ev = evaluation
+  const fact = (big: string, small: string) => el('div', { class: 'fact' }, el('strong', {}, big), el('span', {}, small))
+  const perThousand = ev.flagged.falsePositiveRate * 1000
+  const attacks = el(
+    'div',
+    { class: 'attacks' },
+    el('h3', {}, es ? 'Ataques detenidos, por tipo' : 'Attacks stopped, by type'),
+    ...Object.entries(ev.byScenario).map(([key, s]) =>
+      el(
+        'div',
+        { class: 'attack' },
+        el('span', {}, scenarioName(key)),
+        el('span', { class: 'track', role: 'img', 'aria-label': `${percent(s.attackRate)} ${es ? 'detenidos' : 'stopped'}` }, bar(s.attackRate)),
+        el('em', {}, percent(s.attackRate)),
+      ),
+    ),
+    el(
+      'p',
+      { class: 'muted' },
+      es
+        ? `Contando compra por compra, marca el ${percent(ev.flagged.recall)} de las fraudulentas: las primeras compras de un ataque se parecen mucho a las normales. ` +
+            `Cada decisión tarda unos ${ev.latencyMicros.p50.toLocaleString('es-CR')} microsegundos.`
+        : `Counting purchase by purchase, it flags ${percent(ev.flagged.recall)} of the fraudulent ones: the first purchases of an attack look a lot like normal ones. ` +
+            `Each decision takes about ${ev.latencyMicros.p50.toLocaleString('en-US')} microseconds.`,
+    ),
+  )
+  const under = perThousand < 1
+  box.replaceChildren(
+    fact(`${Math.round(ev.attacks.rate * 100)} ${es ? 'de' : 'out of'} 100`, es ? 'ataques se detienen antes de terminar' : 'attacks are stopped before they finish'),
+    fact(percent(ev.money.rate), es ? 'del dinero que intentaron robar queda protegido' : 'of the money they tried to steal stays protected'),
+    fact(`${Math.round(ev.flagged.precision * 10)} ${es ? 'de' : 'out of'} 10`, es ? 'alertas son fraude de verdad' : 'alerts are real fraud'),
+    fact(
+      `${under ? (es ? 'Menos de 1' : 'Fewer than 1') : num(perThousand)} ${es ? 'de' : 'in'} 1000`,
+      es ? 'clientes honestos reciben una alerta por error' : 'honest customers get an alert by mistake',
+    ),
+    attacks,
+  )
+}
+
+async function loadEvaluation(): Promise<void> {
+  try {
+    evaluation = (await (await fetch('/v1/evaluation')).json()) as Evaluation
+  } catch {
+    evaluation = 'error'
+  }
+  renderEvaluation()
+}
+
+function renderRules(): void {
+  if (!rules) return
+  const { review, block } = rules.thresholds
+  $('thresholds').textContent = lang === 'es'
+    ? `Cada señal suma puntos. Desde ${review} puntos la compra se aparta para que una persona la revise; desde ${block}, se bloquea de una vez.`
+    : `Each signal adds points. From ${review} points the purchase is set aside for a person to review; from ${block}, it is blocked right away.`
+  $('rules').replaceChildren(
+    ...rules.rules.map((rule) =>
+      el(
+        'li',
+        {},
+        el('span', { class: 'icon' }, icon(rule.id)),
+        el('div', {}, el('strong', {}, ruleTitle(rule.id)), el('span', {}, lang === 'es' ? rule.description : (rule.descriptionEn ?? rule.description))),
+      ),
+    ),
+  )
 }
 
 async function loadRules(): Promise<void> {
   try {
-    const r = (await (await fetch('/v1/rules')).json()) as {
-      thresholds: { review: number; block: number }
-      rules: { id: string; description: string }[]
-    }
-    $('thresholds').textContent =
-      `Cada señal suma puntos. Desde ${r.thresholds.review} puntos la compra se aparta para que una persona la revise; ` +
-      `desde ${r.thresholds.block}, se bloquea de una vez.`
-    $('rules').replaceChildren(
-      ...r.rules.map((rule) =>
-        el('li', {}, el('span', { class: 'icon' }, icon(rule.id)), el('div', {}, el('strong', {}, RULE_TITLE.get(rule.id) ?? rule.id), el('span', {}, rule.description))),
-      ),
-    )
+    rules = (await (await fetch('/v1/rules')).json()) as typeof rules
+    renderRules()
   } catch {
     /* the section keeps its heading; nothing else to show */
   }
 }
 
+// ------------------------------------------------------------------ language
+
+const STATIC_KEYS = new Map<string, keyof Words>(
+  (Object.keys(ES) as (keyof Words)[]).map((k) => [k, k]),
+)
+const word = (key: string | undefined): string | undefined => {
+  const k = key ? STATIC_KEYS.get(key) : undefined
+  return k ? new Map(Object.entries(w())).get(k) : undefined
+}
+
+function applyLanguage(): void {
+  document.documentElement.lang = lang
+  document.title = w().docTitle
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
+    const text = word(node.dataset.i18n)
+    if (text) node.textContent = text
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-aria]')) {
+    const text = word(node.dataset.i18nAria)
+    if (text) node.setAttribute('aria-label', text)
+  }
+  for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
+    const text = word(node.dataset.i18nTitle)
+    if (text) node.title = text
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.lang === lang))
+  }
+  renderStatus()
+  renderPause()
+  renderFx()
+  renderSummary()
+  renderHundred()
+  renderFeed()
+  renderCases()
+  renderEvaluation()
+  renderRules()
+}
+
+for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang]')) {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.lang === 'en' ? 'en' : 'es'
+    if (next === lang) return
+    lang = next
+    try {
+      localStorage.setItem(LANG_KEY, lang)
+    } catch {
+      /* storage blocked: the choice lasts for this visit */
+    }
+    applyLanguage()
+  })
+}
+
+applyLanguage()
 void loadExchangeRate()
 void loadEvaluation()
 void loadRules()

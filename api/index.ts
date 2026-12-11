@@ -12,3 +12,4 @@ const handler = handle(createApp(deps))
 export const GET = handler
 export const POST = handler
 export const OPTIONS = handler
+export const HEAD = handler
