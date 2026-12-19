@@ -23,9 +23,11 @@ const etag = (s: string | Buffer) => `"${createHash('sha256').update(s).digest('
 
 const font = (bytes: Buffer) => ({ base64: bytes.toString('base64'), etag: etag(bytes) })
 const fonts = {
-  'bricolage.woff2': font(readFileSync('node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2')),
-  'atkinson-400.woff2': font(readFileSync('node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2')),
-  'atkinson-700.woff2': font(readFileSync('node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2')),
+  'plex-sans-400.woff2': font(readFileSync('node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2')),
+  'plex-sans-500.woff2': font(readFileSync('node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2')),
+  'plex-sans-600.woff2': font(readFileSync('node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2')),
+  'plex-mono-400.woff2': font(readFileSync('node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2')),
+  'plex-mono-500.woff2': font(readFileSync('node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2')),
 }
 
 mkdirSync('src/web', { recursive: true })
@@ -43,4 +45,6 @@ writeFileSync(
     )} as const\n` +
     `export const fonts: Readonly<Record<string, { base64: string; etag: string }>> = ${JSON.stringify(fonts)}\n`,
 )
-console.log(`dashboard bundled: js ${(js.length / 1024).toFixed(1)} KiB, css ${(css.length / 1024).toFixed(1)} KiB, ${Object.keys(fonts).length} fonts`)
+console.log(
+  `dashboard bundled: js ${(js.length / 1024).toFixed(1)} KiB, css ${(css.length / 1024).toFixed(1)} KiB, html ${(html.length / 1024).toFixed(1)} KiB, ${Object.keys(fonts).length} fonts`,
+)

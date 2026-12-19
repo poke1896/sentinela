@@ -9,7 +9,11 @@ microsegundos, y cada alerta dice *por qué* se detuvo, en español claro, para 
 
 **Demo en vivo:** https://sentinela-cr.vercel.app (español / English)
 
-![Panel de Sentinela](docs/screenshot.png)
+![Consola de Sentinela: resumen en vivo](docs/screenshot.png)
+
+| Detalle de una transacción bloqueada | Rendimiento del modelo |
+|---|---|
+| ![Detalle con desglose del puntaje por regla](docs/screenshot-detail.png) | ![Matriz de confusión y detección por ataque](docs/screenshot-performance.png) |
 
 Incluye un simulador de un día de compras en Costa Rica (supermercados, sodas, gasolineras, cajeros, compras en
 línea) con cinco tipos de ataque inyectados y etiquetados. Como se sabe cuáles compras son fraude, se puede
@@ -116,19 +120,27 @@ curl -X POST https://<host>/v1/transactions \
 | `GET /v1/evaluation` | Precisión, alcance y detección por tipo de ataque sobre 20 000 transacciones etiquetadas. |
 | `GET /v1/rules` | Reglas, umbrales y parámetros. |
 | `GET /v1/exchange-rate` | Tipo de cambio en uso y su origen. |
+| `GET /openapi.json` | Especificación OpenAPI 3.1 de toda la API. |
 | `GET /health` | Estado, tarjetas en memoria, tipo de cambio y entregas de webhooks. |
 
-## Panel
+## Consola del analista
 
-Diseñado para que cualquier persona entienda qué pasa, no solo un analista:
+Una consola de operaciones antifraude, como la que usaría un equipo de riesgo en un banco:
 
-- **"Las últimas 100 compras"**: una cuadrícula de 100 puntos que se colorea en vivo (aprobada, en revisión,
-  bloqueada). Muestra la proporción de un vistazo.
-- **Casos contados como frases** ("Bloqueamos un cobro de ₡454 500 en casa de cambio cripto en línea desde
-  Brasil") con sus motivos, y el resultado real para comparar.
-- **Accesible:** letra Atkinson Hyperlegible (creada por el Braille Institute para baja visión), contraste AA,
-  navegación con teclado, `aria-live` en el resumen, respeta "reducir movimiento" y se adapta a celular.
-- **Sin terceros:** fuentes servidas por la misma app y una política CSP estricta (sin estilos ni scripts en línea).
+- **Resumen:** indicadores en vivo con minigráficos (transacciones, tasa de aprobación, casos abiertos, monto
+  bloqueado, latencia mediana), volumen por decisión, distribución del puntaje con los umbrales 40/70, reglas más
+  activadas y alertas recientes.
+- **Transacciones:** tabla densa con filtros por decisión y canal y búsqueda por tarjeta o comercio. Cada fila abre
+  un **panel de detalle**: desglose del puntaje regla por regla con su explicación, perfil de la tarjeta *antes* de
+  la compra (gasto típico, países, dispositivos, última ciudad), datos técnicos y la verdad del simulador.
+- **Cola de revisión:** casos en revisión ordenados por riesgo y antigüedad; el analista confirma fraude o marca
+  como legítima, y se mide cuánto coincide con la verdad.
+- **Reglas** con activaciones de la sesión y precisión medida, **Rendimiento** (matriz de confusión, detección por
+  tipo de ataque, histograma legítimas vs. fraude) y **API** con ejemplos `curl` listos para copiar.
+- **Bilingüe** (español / English), **modo oscuro**, adaptable a celular, navegación con teclado, contraste AA y
+  "reducir movimiento".
+- **Sin terceros:** TypeScript sin framework, gráficos SVG propios, fuentes IBM Plex servidas por la misma app y
+  una política CSP estricta (sin estilos ni scripts en línea).
 
 ## Seguridad y cadena de suministro
 
@@ -170,14 +182,15 @@ src/engine/        motor: reglas, perfil por tarjeta, estadística (Welford), ge
 src/sim/           simulador etiquetado de Costa Rica y evaluación
 src/integrations/  tipo de cambio de Hacienda y webhooks firmados
 src/app.ts         API (Hono), seguridad HTTP, SSE
-web/               panel (TypeScript sin framework, empaquetado con esbuild)
+web/               consola (TypeScript sin framework, módulos empaquetados con esbuild)
+src/openapi.ts     especificación OpenAPI 3.1
 api/index.ts       entrada para Vercel
 ```
 
 ## Próximos pasos
 
 - `ProfileStore` en Redis para varias instancias.
-- Retroalimentación del analista (confirmar o descartar alertas) para recalibrar pesos.
+- Guardar las resoluciones del analista en el servidor y usarlas para recalibrar los pesos de las reglas.
 - Un modelo de aprendizaje automático junto a las reglas, comparado con la misma evaluación.
 
 ---

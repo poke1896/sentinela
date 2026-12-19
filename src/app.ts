@@ -14,6 +14,7 @@ import { ExchangeRateProvider } from './integrations/exchange-rate.js'
 import { WebhookNotifier } from './integrations/webhook.js'
 import { evaluate, type Evaluation } from './sim/evaluate.js'
 import { Simulator } from './sim/simulator.js'
+import { openApiSpec } from './openapi.js'
 import { assets, fonts } from './web/assets.generated.js'
 
 type Env = { Variables: { requestId: string } }
@@ -166,6 +167,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
     return c.json(assessment)
   })
 
+  app.get('/openapi.json', (c) => {
+    c.header('Cache-Control', 'public, max-age=3600')
+    return c.json(openApiSpec)
+  })
+
   // ---- Offline evaluation against labelled simulated data ----
   let cachedEvaluation: Evaluation | undefined
   app.get('/v1/evaluation', (c) => {
@@ -202,7 +208,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
         let id = 0
         while (!closed && Date.now() - started < streamCfg.maxDurationMs) {
           const ev = sim.next()
+          const profile = demoEngine.snapshot(ev.tx.cardId)
+          const t0 = performance.now()
           const a = demoEngine.assess(ev.tx)
+          const latencyMicros = Math.round((performance.now() - t0) * 1000 * 10) / 10
           await stream.writeSSE({
             event: 'tx',
             id: String(++id),
@@ -215,10 +224,16 @@ export function createApp(deps: AppDeps): Hono<Env> {
               country: ev.tx.country,
               channel: ev.tx.channel,
               amountCrc: a.amountCrc,
+              amount: ev.tx.amount,
+              currency: ev.tx.currency,
+              mcc: ev.tx.merchant.mcc,
               score: a.score,
               decision: a.decision,
               reasons: a.hits.map((h) => h.reason),
               reasonsEn: a.hits.map((h) => h.reasonEn),
+              hits: a.hits.map((h) => ({ rule: h.rule, points: h.points })),
+              profile,
+              latencyMicros,
               truth: { fraud: ev.fraud, scenario: ev.scenario },
             }),
           })

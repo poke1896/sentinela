@@ -33,6 +33,8 @@ export class CardProfile {
 
 export interface ProfileStore {
   get(cardId: string): CardProfile
+  /** Read-only lookup: never creates a profile nor changes eviction order. */
+  peek(cardId: string): CardProfile | undefined
   size(): number
 }
 
@@ -59,6 +61,10 @@ export class MemoryProfileStore implements ProfileStore {
     }
     this.map.set(cardId, profile)
     return profile
+  }
+
+  peek(cardId: string): CardProfile | undefined {
+    return this.map.get(cardId)
   }
 
   size(): number {

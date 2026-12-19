@@ -231,3 +231,25 @@ describe('engine behaviour', () => {
     expect(rules(e, tx({ at: T0 + 3_600_000 }))).not.toContain('velocity')
   })
 })
+
+describe('snapshot', () => {
+  it('is read-only and reflects the learned profile', () => {
+    const store = new MemoryProfileStore(5)
+    const engine = new FraudEngine({ store })
+    expect(engine.snapshot('unknown_card')).toEqual({ txCount: 0, typicalCrc: 0, knownCountries: [], knownDevices: 0, lastCity: null })
+    expect(store.size()).toBe(0)
+    engine.assess({
+      id: 's1',
+      cardId: 'card_snap',
+      amount: 10_000,
+      currency: 'CRC',
+      timestamp: '2026-12-10T10:00:00-06:00',
+      channel: 'pos',
+      merchant: { name: 'Super', mcc: '5411' },
+      country: 'CR',
+      location: { lat: 9.93, lon: -84.08, city: 'San José' },
+      deviceId: 'dev1',
+    })
+    expect(engine.snapshot('card_snap')).toEqual({ txCount: 1, typicalCrc: 10_000, knownCountries: ['CR'], knownDevices: 1, lastCity: 'San José' })
+  })
+})

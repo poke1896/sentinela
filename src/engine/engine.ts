@@ -10,6 +10,15 @@ export interface EngineOptions {
   rules?: readonly Rule[]
 }
 
+/** Read-only picture of a card's behavioural profile. */
+export interface ProfileSnapshot {
+  txCount: number
+  typicalCrc: number
+  knownCountries: string[]
+  knownDevices: number
+  lastCity: string | null
+}
+
 const WINDOW_MS = 30 * 60_000
 
 export function decide(score: number): Decision {
@@ -71,6 +80,18 @@ export class FraudEngine {
       hits,
       amountCrc: Math.round(amountCrc * 100) / 100,
       evaluatedAt: new Date().toISOString(),
+    }
+  }
+
+  /** Read-only view of a card's profile (does not create or mutate anything). */
+  snapshot(cardId: string): ProfileSnapshot {
+    const p = this.store.peek(cardId)
+    return {
+      txCount: p?.approvedCount ?? 0,
+      typicalCrc: p && p.logAmount.count > 0 ? Math.round(Math.exp(p.logAmount.mean)) : 0,
+      knownCountries: p ? [...p.countries] : [],
+      knownDevices: p?.devices.size ?? 0,
+      lastCity: p?.lastPresent?.city ?? null,
     }
   }
 

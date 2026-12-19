@@ -58,7 +58,7 @@ describe('HTTP API', () => {
 
   it('serves self-hosted fonts and the bundled script', async () => {
     const { app } = makeApp()
-    const font = await app.request('/fonts/bricolage.woff2')
+    const font = await app.request('/fonts/plex-sans-400.woff2')
     expect(font.status).toBe(200)
     expect(font.headers.get('content-type')).toBe('font/woff2')
     expect(font.headers.get('cache-control')).toContain('immutable')
@@ -139,6 +139,22 @@ describe('HTTP API', () => {
     const body = (await res.json()) as { transactions: number; attacks: { rate: number } }
     expect(body.transactions).toBe(20_000)
     expect(body.attacks.rate).toBeGreaterThan(0.9)
+    const ev = body as unknown as {
+      transactions: number
+      frauds: number
+      byRule: Record<string, { hits: number; hitsOnFraud: number; precision: number }>
+      scoreHistogram: { legit: number; fraud: number }[]
+      thresholds: { review: number; block: number }
+    }
+    expect(ev.scoreHistogram).toHaveLength(20)
+    expect(ev.scoreHistogram.reduce((n, b) => n + b.legit + b.fraud, 0)).toBe(ev.transactions)
+    expect(ev.scoreHistogram.reduce((n, b) => n + b.fraud, 0)).toBe(ev.frauds)
+    expect(ev.thresholds).toEqual({ review: 40, block: 70 })
+    for (const r of Object.values(ev.byRule)) {
+      expect(r.hitsOnFraud).toBeLessThanOrEqual(r.hits)
+      if (r.hits > 0) expect(r.precision).toBeCloseTo(r.hitsOnFraud / r.hits, 2)
+    }
+    expect(Object.keys(ev.byRule)).toContain('velocity')
   }, 20_000)
 
   it('streams live scored transactions over Server-Sent Events', async () => {
@@ -152,6 +168,41 @@ describe('HTTP API', () => {
     const tx = JSON.parse(first?.slice(6) ?? '{}') as { card: string; decision: string }
     expect(tx.card).toMatch(/^\d{4}$/)
     expect(['approve', 'review', 'block']).toContain(tx.decision)
+  })
+
+  it('adds explainability fields to stream events', async () => {
+    const { app } = makeApp()
+    const text = await (await app.request('/v1/stream?seed=5&rate=20')).text()
+    const first = text.split('\n').find((l) => l.startsWith('data: {"id"'))
+    const tx = JSON.parse(first?.slice(6) ?? '{}') as {
+      hits: { rule: string; points: number }[]
+      reasons: string[]
+      mcc: string
+      amount: number
+      currency: string
+      profile: { txCount: number; typicalCrc: number; knownCountries: string[]; knownDevices: number; lastCity: string | null }
+      latencyMicros: number
+    }
+    expect(tx.hits).toHaveLength(tx.reasons.length)
+    expect(tx.mcc).toMatch(/^\d{4}$/)
+    expect(tx.amount).toBeGreaterThan(0)
+    expect(['CRC', 'USD']).toContain(tx.currency)
+    expect(tx.profile.txCount).toBeGreaterThanOrEqual(0)
+    expect(Array.isArray(tx.profile.knownCountries)).toBe(true)
+    expect(typeof tx.profile.knownDevices).toBe('number')
+    expect(tx.latencyMicros).toBeGreaterThanOrEqual(0)
+  })
+
+  it('serves the OpenAPI document', async () => {
+    const { app } = makeApp()
+    const res = await app.request('/openapi.json')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('public, max-age=3600')
+    const doc = (await res.json()) as { openapi: string; paths: Record<string, unknown> }
+    expect(doc.openapi).toBe('3.1.0')
+    for (const p of ['/v1/transactions', '/v1/evaluation', '/v1/rules', '/v1/exchange-rate', '/v1/stream', '/health']) {
+      expect(doc.paths).toHaveProperty(p)
+    }
   })
 
   it('returns JSON 404s', async () => {

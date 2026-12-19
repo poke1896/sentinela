@@ -3,101 +3,89 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sentinela: cuidamos cada compra con tarjeta</title>
-    <meta name="description" content="Motor de detección de fraude con tarjetas, explicable y en tiempo real, con datos simulados de Costa Rica." />
-    <meta name="theme-color" content="#eaf4fb" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M20 3 6 8.5v10C6 27.6 12 35 20 37c8-2 14-9.4 14-18.5v-10z' fill='%233b6fe0'/%3E%3Cpath d='m13.5 20 4.5 4.5 8.5-9' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
-    <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/atkinson-400.woff2" as="font" type="font/woff2" crossorigin />
+    <title>Sentinela | Consola de detección de fraude con tarjetas</title>
+    <meta name="description" content="Consola de operaciones antifraude para tarjetas: transacciones evaluadas en tiempo real, puntaje de riesgo explicable, cola de revisión y evaluación del modelo. Datos simulados de Costa Rica." />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f6f7f9" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 4.500 5.300v6.200c0 4.600 3.100 8.300 7.500 10 4.400-1.700 7.500-5.400 7.500-10V5.300z' fill='%231d4ed8'/%3E%3Cpath d='m8.500 12 2.500 2.500 4.500-5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
-    <a class="skip" href="#principal" data-i18n="skip">Saltar al contenido</a>
-    <header class="bar">
-      <a class="logo" href="/" aria-label="Sentinela, inicio" data-i18n-aria="logo">
-        <svg viewBox="0 0 40 40" aria-hidden="true">
-          <path class="shield" d="M20 3 6 8.5v10C6 27.6 12 35 20 37c8-2 14-9.4 14-18.5v-10z" />
-          <path class="check" d="m13.5 20 4.5 4.5 8.5-9" />
-        </svg>
-        Sentinela
-      </a>
-      <p id="fx" class="pill fx" data-i18n-title="fxTitle" title="Tipo de cambio de referencia (venta) que publica el Ministerio de Hacienda. Las compras en dólares se convierten con este valor.">Dólar hoy: consultando…</p>
-      <div class="tools">
-        <p id="live" class="pill status" role="status"><span class="dot" aria-hidden="true"></span><span class="label">Conectando</span></p>
-        <div class="speed" role="radiogroup" aria-label="Velocidad de la simulación" data-i18n-aria="speed">
-          <button type="button" role="radio" aria-checked="false" data-rate="3" data-i18n="slow">Tranquilo</button>
-          <button type="button" role="radio" aria-checked="true" data-rate="8" data-i18n="normal">Normal</button>
-          <button type="button" role="radio" aria-checked="false" data-rate="18" data-i18n="fast">Rápido</button>
-        </div>
-        <button type="button" id="pause" class="pause">Pausar</button>
-        <div class="speed lang" role="group" aria-label="Idioma" data-i18n-aria="langGroup">
-          <button type="button" data-lang="es" aria-pressed="true" lang="es" title="Español">ES</button>
-          <button type="button" data-lang="en" aria-pressed="false" lang="en" title="English">EN</button>
-        </div>
-      </div>
-    </header>
-
-    <main id="principal">
-      <section class="hero" aria-labelledby="titulo">
-        <div class="hero-copy">
-          <h1 id="titulo" data-i18n="h1">Cuidamos cada compra en menos de un parpadeo.</h1>
-          <p class="lede" data-i18n="lede">
-            Sentinela revisa cada pago con tarjeta en el momento en que ocurre. Si algo no cuadra, lo detiene y explica por qué,
-            en palabras que cualquier persona entiende.
-          </p>
-          <p class="summary" id="summary" aria-live="polite">Abriendo la simulación de un día de compras en Costa Rica…</p>
-        </div>
-        <figure class="hundred" aria-labelledby="cien-titulo">
-          <figcaption id="cien-titulo" data-i18n="last100">Las últimas 100 compras</figcaption>
-          <div class="dots" id="dots" role="img" aria-label="Aún no hay compras"></div>
-          <ul class="legend">
-            <li><span class="swatch ok"></span><span data-i18n="approved">Aprobadas</span> <strong id="n-approve">0</strong></li>
-            <li><span class="swatch warn"></span><span data-i18n="toReview">Para revisar</span> <strong id="n-review">0</strong></li>
-            <li><span class="swatch bad"></span><span data-i18n="blocked">Bloqueadas</span> <strong id="n-block">0</strong></li>
+    <a class="skip" href="#main" data-i18n="skip">Saltar al contenido</a>
+    <div id="app" class="app">
+      <aside id="sidebar" class="sidebar">
+        <a class="brand" href="#/overview" aria-label="Sentinela">
+          <svg viewBox="0 0 24 24" class="logo-mark" aria-hidden="true" focusable="false">
+            <path class="shield" d="M12 2.5 4.5 5.3v6.2c0 4.6 3.1 8.3 7.5 10 4.4-1.7 7.5-5.4 7.5-10V5.3z" />
+            <path class="tick" d="m8.5 12 2.5 2.5 4.5-5" />
+          </svg>
+          <span>Sentinela</span>
+        </a>
+        <nav class="nav" aria-label="Navegación principal" data-i18n-aria="navLabel">
+          <ul>
+            <li><a href="#/overview" data-route="overview"><span class="nav-icon" data-icon="overview"></span><span class="nav-label" data-i18n="nav_overview">Resumen</span></a></li>
+            <li><a href="#/transactions" data-route="transactions"><span class="nav-icon" data-icon="transactions"></span><span class="nav-label" data-i18n="nav_transactions">Transacciones</span><span class="count" id="count-tx" hidden></span></a></li>
+            <li><a href="#/queue" data-route="queue"><span class="nav-icon" data-icon="queue"></span><span class="nav-label" data-i18n="nav_queue">Cola de revisión</span><span class="count count-alert" id="count-queue" hidden></span></a></li>
+            <li><a href="#/rules" data-route="rules"><span class="nav-icon" data-icon="rules"></span><span class="nav-label" data-i18n="nav_rules">Reglas</span></a></li>
+            <li><a href="#/performance" data-route="performance"><span class="nav-icon" data-icon="performance"></span><span class="nav-label" data-i18n="nav_performance">Rendimiento</span></a></li>
+            <li><a href="#/api" data-route="api"><span class="nav-icon" data-icon="api"></span><span class="nav-label" data-i18n="nav_api">API</span></a></li>
           </ul>
-        </figure>
-      </section>
+        </nav>
+        <div class="side-foot">
+          <p class="env"><span class="env-label" data-i18n="env">Entorno</span><span class="env-value" data-i18n="envValue">Demo · datos simulados</span></p>
+          <p class="credit">
+            <span data-i18n="by">Desarrollado por</span>
+            <a href="https://pokedev-ops.pro/" target="_blank" rel="noopener">Adrián Valverde</a>
+          </p>
+          <p class="credit"><a href="https://github.com/poke1896/sentinela" target="_blank" rel="noopener" data-i18n="source">Código en GitHub</a></p>
+        </div>
+      </aside>
+      <div id="nav-scrim" class="nav-scrim" hidden></div>
 
-      <div class="columns">
-        <section class="live" aria-labelledby="vivo-titulo">
-          <h2 id="vivo-titulo" data-i18n="liveTitle">Compras en este momento</h2>
-          <ol class="feed" id="feed"></ol>
-        </section>
+      <div class="content">
+        <header class="topbar">
+          <button type="button" class="btn btn-ghost btn-icon menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false" data-i18n-aria="openMenu" aria-label="Abrir menú"></button>
+          <div class="titles">
+            <h1 id="title" tabindex="-1"></h1>
+            <p id="subtitle"></p>
+          </div>
+          <div class="controls">
+            <p id="status" class="pill status" role="status"><span class="dot" aria-hidden="true"></span><span class="label"></span></p>
+            <p id="fx" class="pill fx mono" tabindex="0"></p>
+            <div class="seg" role="radiogroup" id="speed" aria-label="Velocidad de la simulación" data-i18n-aria="speed">
+              <button type="button" role="radio" aria-checked="false" data-rate="3">3</button>
+              <button type="button" role="radio" aria-checked="true" data-rate="8">8</button>
+              <button type="button" role="radio" aria-checked="false" data-rate="18">18</button>
+              <span class="seg-unit" aria-hidden="true">tx/s</span>
+            </div>
+            <button type="button" class="btn btn-secondary" id="pause" aria-pressed="false"></button>
+            <div class="seg" role="group" aria-label="Idioma" data-i18n-aria="language">
+              <button type="button" data-lang="es" aria-pressed="false" lang="es">ES</button>
+              <button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+            </div>
+            <button type="button" class="btn btn-ghost btn-icon" id="theme-btn"></button>
+          </div>
+        </header>
 
-        <section class="cases" aria-labelledby="casos-titulo">
-          <h2 id="casos-titulo" data-i18n="casesTitle">Casos que Sentinela atajó</h2>
-          <p class="muted" data-i18n="casesNote">Cada caso trae sus motivos. Como los datos son simulados, también sabemos si de verdad era fraude.</p>
-          <ol class="case-list" id="cases"></ol>
-          <p class="empty" id="no-cases" data-i18n="noCases">Todavía no hay nada sospechoso. Las compras normales pasan sin que nadie lo note.</p>
-        </section>
+        <main id="main" tabindex="-1">
+          <section id="view-overview" data-view="overview" aria-labelledby="title" hidden></section>
+          <section id="view-transactions" data-view="transactions" aria-labelledby="title" hidden></section>
+          <section id="view-queue" data-view="queue" aria-labelledby="title" hidden></section>
+          <section id="view-rules" data-view="rules" aria-labelledby="title" hidden></section>
+          <section id="view-performance" data-view="performance" aria-labelledby="title" hidden></section>
+          <section id="view-api" data-view="api" aria-labelledby="title" hidden></section>
+        </main>
       </div>
+    </div>
 
-      <section class="proof" aria-labelledby="prueba-titulo">
-        <h2 id="prueba-titulo" data-i18n="proofTitle">¿Cómo sabemos que funciona?</h2>
-        <p class="muted" data-i18n="proofNote">
-          Pusimos a prueba a Sentinela con 20 000 compras simuladas en las que ya sabíamos cuáles eran fraude.
-        </p>
-        <div id="eval" class="facts"><p class="muted">Calculando resultados…</p></div>
-      </section>
+    <div id="drawer-root" hidden>
+      <div class="scrim" id="scrim"></div>
+      <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title"></aside>
+    </div>
 
-      <section class="rules" aria-labelledby="reglas-titulo">
-        <h2 id="reglas-titulo" data-i18n="rulesTitle">Qué revisa Sentinela en cada compra</h2>
-        <p class="muted" id="thresholds"></p>
-        <ul id="rules" class="rule-list"></ul>
-      </section>
-    </main>
-
-    <footer class="foot">
-      <p>
-        <span data-i18n="madeBy">Diseñado y desarrollado por</span> <a href="https://pokedev-ops.pro/" rel="noopener">Adrián Valverde Elizondo</a>.
-        <a href="https://pokedev-ops.pro/" rel="noopener" data-i18n="portfolio">Ver más proyectos en mi portafolio</a>
-      </p>
-      <p data-i18n="simulated">Todos los datos son simulados: aquí no hay tarjetas reales.</p>
-      <p>
-        <span data-i18n="devs">Para desarrolladores:</span> <code>POST /v1/transactions</code>, <code>GET /v1/evaluation</code>, <code>GET /v1/rules</code>.
-        <a href="https://github.com/poke1896/sentinela" rel="noopener" data-i18n="github">Ver el código en GitHub</a>
-      </p>
-    </footer>
+    <noscript><p class="noscript">Sentinela requiere JavaScript. / Sentinela requires JavaScript.</p></noscript>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
