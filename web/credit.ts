@@ -53,7 +53,7 @@ interface Field {
 
 const FIELDS: readonly Field[] = [
   { key: 'age', label: 'fAge', min: 18, max: 80 },
-  { key: 'income', label: 'fIncome', min: 1, step: 10000 },
+  { key: 'income', label: 'fIncome', min: 1 },
   { key: 'employment', label: 'fEmployment', options: [['salaried', 'empSalaried'], ['self_employed', 'empSelf'], ['pensioner', 'empPensioner'], ['informal', 'empInformal']] },
   { key: 'monthsInJob', label: 'fMonthsJob', min: 0, max: 1200 },
   { key: 'otherDebt', label: 'fOtherDebt', min: 0, step: 10000 },
@@ -61,7 +61,7 @@ const FIELDS: readonly Field[] = [
   { key: 'inquiries', label: 'fInquiries', min: 0, max: 1000 },
   { key: 'activeLoans', label: 'fLoans', min: 0, max: 1000 },
   { key: 'utilization', label: 'fUtil', min: 0, max: 150 },
-  { key: 'amount', label: 'fAmount', min: 1, step: 50000 },
+  { key: 'amount', label: 'fAmount', min: 1 },
   { key: 'term', label: 'fTerm', min: 6, max: 120 },
   { key: 'rate', label: 'fRate', min: 1, max: 60, step: 0.5 },
 ]
