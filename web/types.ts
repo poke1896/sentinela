@@ -1,7 +1,7 @@
 export type Decision = 'approve' | 'review' | 'block'
 export type Channel = 'pos' | 'atm' | 'ecommerce'
 export type Lang = 'es' | 'en'
-export type Route = 'overview' | 'transactions' | 'queue' | 'rules' | 'performance' | 'api'
+export type Route = 'overview' | 'transactions' | 'queue' | 'rules' | 'performance' | 'api' | 'credit' | 'security'
 export type StreamStatus = 'connecting' | 'live' | 'reconnecting' | 'paused'
 
 export interface CardProfile {
@@ -77,4 +77,13 @@ export interface Case {
 export interface Fx {
   rate: number
   source: string
+}
+
+/** Summary of the latest pentest run, injected at build time by scripts/build-web.ts (null when no report exists). */
+export interface PentestSummary {
+  generatedAt: string
+  total: number
+  passed: number
+  failed: number
+  categories: { category: string; total: number; passed: number }[]
 }

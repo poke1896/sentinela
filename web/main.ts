@@ -1,4 +1,5 @@
 import { api } from './api.js'
+import { credit } from './credit.js'
 import { onCaseChange, type View } from './bus.js'
 import { $, el, icon } from './dom.js'
 import { refreshDrawer } from './drawer.js'
@@ -7,12 +8,13 @@ import { overview } from './overview.js'
 import { perfView } from './performance.js'
 import { queue } from './queue.js'
 import { rules } from './rules.js'
+import { security } from './security.js'
 import { S, openCases, sample } from './state.js'
 import { loadReference, setRate, startStream, togglePause } from './stream.js'
 import { transactions } from './transactions.js'
 import type { Lang, Route } from './types.js'
 
-const ROUTES: readonly Route[] = ['overview', 'transactions', 'queue', 'rules', 'performance', 'api']
+const ROUTES: readonly Route[] = ['overview', 'transactions', 'queue', 'rules', 'performance', 'api', 'credit', 'security']
 const views = new Map<Route, View>([
   ['overview', overview],
   ['transactions', transactions],
@@ -20,6 +22,8 @@ const views = new Map<Route, View>([
   ['rules', rules],
   ['performance', perfView],
   ['api', api],
+  ['credit', credit],
+  ['security', security],
 ])
 let route: Route = 'overview'
 

@@ -29,15 +29,17 @@ línea) con cinco tipos de ataque inyectados y etiquetados. Como se sabe cuáles
 
 | Métrica | Resultado |
 |---|---|
-| Ataques detenidos (al menos una transacción del ataque marcada) | **100 %** (76 de 76) |
-| Dinero en riesgo protegido | **91,7 %** |
-| Precisión de las alertas (alertas que sí eran fraude) | **92,5 %** |
-| Precisión de los bloqueos automáticos | **97,1 %** |
-| Clientes legítimos con alerta por error | **0,1 %** |
-| Tiempo por decisión (mediana / p99) | **≈ 3 µs / ≈ 12 µs** |
+| Ataques detenidos (al menos una transacción del ataque marcada) | **100 %** (75 de 75) |
+| Dinero en riesgo protegido | **95,9 %** |
+| Precisión de las alertas (alertas que sí eran fraude) | **84,6 %** |
+| Precisión de los bloqueos automáticos | **93,0 %** |
+| Clientes legítimos con alerta por error | **0,2 %** |
+| Tiempo por decisión (mediana / p99) | **≈ 4 µs / ≈ 130 µs** |
 
 Con otras semillas (1, 7, 99; 30 000 transacciones) los ataques detenidos quedan entre 99 % y 100 %, la precisión
-entre 90 % y 93 % y el dinero protegido entre 90 % y 94 %.
+entre 86 % y 87 % y el dinero protegido entre 95 % y 99 %. La precisión bajó desde 92 % al agregar al simulador
+clientes legítimos difíciles (viajeros con teléfono nuevo, cambios de SIM recientes, transferencias normales) y las
+dos reglas de toma de cuenta y cambio de SIM; es el costo honesto de medir contra ruido más realista.
 
 **Lectura honesta:** contando transacción por transacción, el motor marca cerca del 70 % de las fraudulentas,
 porque las primeras compras de un ataque se parecen a compras normales (es la razón de medir por ataque y por
@@ -60,6 +62,16 @@ bloquea.
 | `night_cash` | Retiros o compras grandes entre medianoche y las 5 a. m., hora de Costa Rica (UTC-6) | 15 / 40 |
 | `risky_merchant` | Categorías donde el dinero sale rápido: apuestas, cripto, envíos de dinero | 15 |
 | `new_device` | Compra grande en línea desde un dispositivo nuevo | 15 |
+| `structuring` | Fraccionamiento (AML): 3 o más pagos de la misma tarjeta en 24 horas, cada uno entre 80 % y 99,99 % de un umbral de reporte configurable (ilustrativo: USD 10 000, convertido con el tipo de cambio en uso); 4 o más bloquean | 60 / 75 |
+| `account_takeover` | Toma de cuenta: dispositivo nuevo **y** lugar nuevo (país nuevo, o ciudad nueva a 300 km o más de la última compra presencial) dentro de 30 minutos, seguidos de un pago de ₡100 000 o más o de un comercio de riesgo. Con solo los dos primeros y un pago de ₡25 000 o más suma 45. **Reemplaza** los puntos de `new_device` y `new_country` (no se cuentan dos veces). | 45 / 70 |
+| `sim_swap` | Cambio de SIM: el banco informa en `phoneChangedHoursAgo` que el teléfono o la SIM del cliente cambió hace 48 horas o menos, y ahora hay una transferencia (MCC 4829) o un pago de ₡100 000 o más; con dispositivo nuevo sube a 80. Sin el campo, la regla no hace nada. **Reemplaza** los puntos de `risky_merchant`. | 65 / 80 |
+
+Calidad de las dos reglas nuevas (simulador, semilla 2026, 50 000 transacciones): `account_takeover` disparó 108
+veces, 80 sobre fraude (precisión 74 %); `sim_swap` 64 veces, 41 sobre fraude (precisión 64 %). Los escenarios
+etiquetados correspondientes se detienen en 96 % y 100 % de sus transacciones. La precisión es modesta a propósito:
+el simulador incluye viajeros reales con teléfono nuevo y clientes que cambiaron su número, que estas señales no
+pueden distinguir de un ataque salvo por el monto y el lugar; a lo sumo van a revisión, y solo se bloquean si
+además hay un pago grande.
 
 Decisiones de diseño:
 
@@ -105,6 +117,10 @@ curl -X POST https://<host>/v1/transactions \
   }'
 ```
 
+El campo opcional `phoneChangedHoursAgo` (número ≥ 0) es la señal propia del banco de cuántas horas pasaron desde
+que el cliente cambió su número o su SIM; activa la regla `sim_swap`. Las rutas de escritura solo aceptan
+`Content-Type: application/json` (cualquier otro tipo recibe 415).
+
 ```json
 {
   "transactionId": "txn_001", "score": 15, "decision": "approve",
@@ -118,10 +134,49 @@ curl -X POST https://<host>/v1/transactions \
 | `POST /v1/transactions` | Evalúa una transacción. Requiere `x-api-key` si hay `API_KEYS`; en producción queda cerrada hasta configurarlas. |
 | `GET /v1/stream` | Simulación en vivo (Server-Sent Events) que usa el panel. Cada visitante tiene su propia red aislada. |
 | `GET /v1/evaluation` | Precisión, alcance y detección por tipo de ataque sobre 20 000 transacciones etiquetadas. |
+| `POST /v1/credit/score` | Puntaje de crédito explicable para un préstamo personal (ver abajo). Mismo límite de tasa que `/v1/transactions`; no guarda datos del solicitante. |
+| `GET /v1/credit/scorecard` | La tarjeta de puntaje completa: rangos, puntos, escala, bandas y reglas de exclusión. |
+| `GET /v1/audit?limit=50` | Últimas entradas (máx. 200) de la bitácora a prueba de manipulación, la más nueva al final. |
+| `GET /v1/audit/verify` | Recalcula la cadena de hashes en el servidor: `{ ok, checked, brokenAt }`. |
 | `GET /v1/rules` | Reglas, umbrales y parámetros. |
 | `GET /v1/exchange-rate` | Tipo de cambio en uso y su origen. |
 | `GET /openapi.json` | Especificación OpenAPI 3.1 de toda la API. |
 | `GET /health` | Estado, tarjetas en memoria, tipo de cambio y entregas de webhooks. |
+
+## Puntaje de crédito
+
+Tarjeta de puntos clásica (ilustrativa, no calibrada con datos reales de una cartera) para un préstamo personal en
+Costa Rica. **Más puntos = más riesgo**, igual que en el motor antifraude. Ocho características (relación
+deuda-ingreso, peor atraso en 24 meses, consultas de crédito, uso de tarjetas, antigüedad laboral, tipo de empleo,
+edad, préstamos activos); cada una suma los puntos de su rango y la respuesta explica el desglose y las 3 razones
+principales (estilo "acción adversa").
+
+- Cuota con amortización francesa: `cuota = P·r / (1 − (1 + r)^−n)`, con `r = tasa anual / 12 / 100`.
+- `DTI = (cuota + otras deudas mensuales) / ingreso mensual`.
+- Probabilidad de incumplimiento con escala de log-odds: `ln(odds) = ln(BASE_ODDS) + (puntos − BASE_POINTS) · ln(2) / PDO` y
+  `PD = odds / (1 + odds)`. Con `BASE_POINTS = 100` ↔ PD 2 % (`BASE_ODDS = 0,02 / 0,98`) y `PDO = 40`: cada 40 puntos
+  duplican las probabilidades de incumplimiento.
+- Exclusiones (se revisan primero): atraso de más de 90 días o DTI mayor a 60 % rechazan la solicitud.
+- Bandas configurables sobre la PD: menos de 5 % aprobar, de 5 % a 15 % revisar, más de 15 % rechazar.
+
+La respuesta incluye una `reference` aleatoria; es lo único que se guarda en la bitácora junto con la decisión y los
+puntos (ni ingresos ni identidad).
+
+## Bitácora a prueba de manipulación
+
+Cada decisión de revisión o bloqueo de una transacción y cada decisión de crédito se anota en una cadena de hashes en
+memoria (últimas 2 000 entradas). Entrada: `{ seq, at, kind, subject, decision, score, prevHash, hash }`, con
+
+```
+hash = sha256_hex( prevHash + "|" + JSON_canónico(entrada sin "hash") )
+```
+
+El JSON canónico ordena las llaves de cada objeto (orden por unidades de código UTF-16), no deja espacios y usa el
+formato de `JSON.stringify` para los valores; la función es `canonicalJson` en `src/security/audit.ts`, así que un
+navegador puede recalcular los hashes. La primera entrada encadena con 64 ceros; al descartar entradas viejas,
+`anchor` pasa a ser el `prevHash` de la más antigua que se conserva y la cadena restante sigue verificándose.
+Cambiar, borrar o reordenar cualquier entrada rompe la verificación en esa posición. Límite: quien controle todo el
+proceso puede reescribir la cadena completa; para más garantías hay que publicar el último hash en un almacén externo.
 
 ## Consola del analista
 
@@ -146,7 +201,7 @@ Una consola de operaciones antifraude, como la que usaría un equipo de riesgo e
 
 Cada pull request pasa por:
 
-- **Pruebas:** 59 pruebas con Vitest, cobertura mínima de 90 % y una **compuerta de calidad del modelo**: si una
+- **Pruebas:** 92 pruebas con Vitest (incluida la batería del pentest propio), cobertura mínima de 90 % y una **compuerta de calidad del modelo**: si una
   regla baja los ataques detenidos o sube las falsas alarmas, el build falla.
 - **Código:** ESLint con `eslint-plugin-security` (cero advertencias), CodeQL y Semgrep (OWASP Top 10).
 - **Secretos:** gitleaks sobre todo el historial.
@@ -154,8 +209,32 @@ Cada pull request pasa por:
   espera de 7 días.
 - **Contenedor:** imagen distroless sin shell, usuario no-root y sistema de archivos de solo lectura. Trivy escanea
   la imagen y el Dockerfile; se genera un SBOM.
-- **Ataque automatizado:** OWASP ZAP contra la app corriendo.
+- **Ataque automatizado:** OWASP ZAP contra la app corriendo, y el pentest propio (ver abajo).
 - **Publicación:** imagen en GHCR firmada con cosign (Sigstore, sin llaves guardadas) y con procedencia SLSA.
+
+## Pruebas de seguridad ofensiva (pentest propio)
+
+`scripts/pentest.ts` es una autoevaluación de **este mismo sistema**: levanta la app en memoria en `127.0.0.1` con un
+puerto al azar y le lanza una batería de ataques automatizados. Solo toca esa instancia local (el tipo de cambio se
+sustituye por un valor fijo, así que no sale ninguna solicitud a internet). No es una herramienta para atacar a
+terceros y no reemplaza una prueba de penetración independiente.
+
+```bash
+npm run pentest      # imprime la tabla y regenera docs/pentest-report.md y docs/pentest-report.json
+```
+
+Cubre, con categoría OWASP API Top 10 2023 / Top 10 2021 en cada prueba: inyección (SQL, NoSQL, scripts, plantillas,
+recorrido de rutas, `__proto__` y `constructor.prototype`) en todos los campos de texto, asignación masiva, confusión
+de tipos y desbordes, límite de tamaño (413), tipo de contenido (415) y JSON mal formado, límite de tasa (429),
+manipulación de métodos HTTP, cabeceras de seguridad en todas las rutas, CORS con un origen ajeno, tope de flujos SSE
+(503), detección de manipulación de la bitácora y ausencia de trazas internas en los errores. El informe generado se
+incluye en el repositorio ([`docs/pentest-report.md`](docs/pentest-report.md)) y un resumen aparece en la vista
+Seguridad. El mismo ataque corre dentro de `npm test`, así que cualquier FALLA rompe el build.
+
+Hallazgos reales de la primera ejecución, ya corregidos: (1) las rutas de escritura aceptaban cualquier
+`Content-Type` (ahora 415 si no es JSON); (2) el límite de tasa usaba como cubeta cualquier `x-api-key` enviada, así
+que rotar claves inventadas lo esquivaba (ahora solo una clave configurada tiene cubeta propia; el resto comparte la
+de su IP).
 
 ## Correr localmente
 
@@ -163,6 +242,7 @@ Cada pull request pasa por:
 npm ci
 npm run dev          # http://localhost:8080
 npm test             # pruebas
+npm run pentest      # autoevaluación de seguridad ofensiva (instancia local)
 npm run evaluate     # reporte de detección (semilla y cantidad opcionales: -- 7 30000)
 ```
 
@@ -179,6 +259,9 @@ Variables en [`.env.example`](.env.example).
 
 ```
 src/engine/        motor: reglas, perfil por tarjeta, estadística (Welford), geografía
+src/credit/        tarjeta de puntaje de crédito (puntos, PD, bandas)
+src/security/      bitácora de auditoría con cadena de hashes
+scripts/pentest.ts batería de ataques contra la instancia local (genera docs/pentest-report.md)
 src/sim/           simulador etiquetado de Costa Rica y evaluación
 src/integrations/  tipo de cambio de Hacienda y webhooks firmados
 src/app.ts         API (Hono), seguridad HTTP, SSE

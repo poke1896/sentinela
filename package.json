@@ -18,7 +18,8 @@
     "test": "npm run build:web && vitest run",
     "test:coverage": "npm run build:web && vitest run --coverage",
     "evaluate": "tsx scripts/evaluate.ts",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "pentest": "npm run build:web && tsx scripts/pentest.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",

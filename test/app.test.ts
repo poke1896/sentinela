@@ -73,7 +73,7 @@ describe('HTTP API', () => {
     const health = (await (await app.request('/health')).json()) as { status: string; exchangeRate: { source: string } }
     expect(health).toMatchObject({ status: 'ok', exchangeRate: { source: 'hacienda' } })
     const rules = (await (await app.request('/v1/rules')).json()) as { rules: unknown[]; thresholds: { block: number } }
-    expect(rules.rules).toHaveLength(8)
+    expect(rules.rules).toHaveLength(11)
     expect(rules.thresholds.block).toBe(70)
     const fx = (await (await app.request('/v1/exchange-rate')).json()) as { rate: number }
     expect(fx.rate).toBe(446.62)
@@ -210,5 +210,29 @@ describe('HTTP API', () => {
     const res = await app.request('/nope')
     expect(res.status).toBe(404)
     expect(await res.json()).toEqual({ error: 'not_found' })
+  })
+})
+
+describe('phoneChangedHoursAgo (SIM swap signal)', () => {
+  const transfer = { ...validTx, id: 'txn_sim', cardId: 'tok_sim_card', amount: 300_000, currency: 'CRC', merchant: { name: 'Envío de dinero', mcc: '4829' } }
+
+  it('validates the optional field', async () => {
+    const { app } = makeApp()
+    for (const bad of [-1, '5', null, 1e9]) expect((await post(app, { ...transfer, phoneChangedHoursAgo: bad })).status).toBe(422)
+  })
+
+  it('does nothing when absent and scores the transfer when present', async () => {
+    const { app } = makeApp()
+    const without = (await (await post(app, transfer)).json()) as { hits: { rule: string }[] }
+    expect(without.hits.map((h) => h.rule)).not.toContain('sim_swap')
+    const withField = (await (await post(app, { ...transfer, id: 'txn_sim2', cardId: 'tok_sim_card2', phoneChangedHoursAgo: 3 })).json()) as { hits: { rule: string; points: number }[] }
+    expect(withField.hits.find((h) => h.rule === 'sim_swap')?.points).toBe(65)
+  })
+
+  it('documents the field in OpenAPI', async () => {
+    const { app } = makeApp()
+    const doc = JSON.stringify(await (await app.request('/openapi.json')).json())
+    expect(doc).toContain('phoneChangedHoursAgo')
+    expect(doc).toContain('account_takeover')
   })
 })

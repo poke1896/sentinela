@@ -4,7 +4,12 @@
 // requests, strict CSP) and embedded as base64.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { build } from 'esbuild'
+
+// Latest committed pentest summary (docs/pentest-report.json, written by `npm run pentest`), embedded in the
+// bundle so the dashboard never fetches it at runtime. Absent file = the card says there is no report yet.
+const pentest = existsSync('docs/pentest-report.json') ? (JSON.parse(readFileSync('docs/pentest-report.json', 'utf8')) as unknown) : null
 
 const result = await build({
   entryPoints: ['web/main.ts'],
@@ -14,6 +19,7 @@ const result = await build({
   target: 'es2022',
   platform: 'browser',
   legalComments: 'none',
+  define: { __PENTEST__: JSON.stringify(pentest) },
   write: false,
 })
 const js = result.outputFiles[0]?.text ?? ''

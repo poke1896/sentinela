@@ -32,6 +32,12 @@ export const TransactionSchema = z.object({
     })
     .optional(),
   deviceId: z.string().max(128).optional(),
+  /**
+   * The bank's own signal: hours since the customer's phone number / SIM was last changed. Optional;
+   * when absent, the `sim_swap` rule does nothing. A recent change is a common way to intercept
+   * one-time codes.
+   */
+  phoneChangedHoursAgo: z.number().min(0).max(87_600).optional(),
 })
 export type Transaction = z.infer<typeof TransactionSchema>
 
@@ -65,5 +71,8 @@ export const RULE_IDS = [
   'night_cash',
   'risky_merchant',
   'new_device',
+  'structuring',
+  'account_takeover',
+  'sim_swap',
 ] as const
 export type RuleId = (typeof RULE_IDS)[number]

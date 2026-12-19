@@ -21,6 +21,10 @@ export class CardProfile {
   readonly countries = new Set<string>()
   readonly devices = new Set<string>()
   approvedCount = 0
+  /** Timestamps of attempts just under the AML reporting threshold (kept for the structuring window). */
+  nearReporting: number[] = []
+  /** Recent "new device" / "new place" signals (any attempt, approved or not), for the account-takeover window. */
+  signals: { at: number; device: boolean; place: boolean }[] = []
 
   prune(now: number, windowMs: number): void {
     const cutoff = now - windowMs
@@ -28,6 +32,18 @@ export class CardProfile {
     const firstLive = this.recent.findIndex((r) => r.at >= cutoff)
     if (firstLive === -1) this.recent = []
     else if (firstLive > 0) this.recent = this.recent.slice(firstLive)
+  }
+
+  pruneSignals(now: number, windowMs: number): void {
+    const cutoff = now - windowMs
+    this.signals = this.signals.filter((s) => s.at >= cutoff)
+  }
+
+  pruneNearReporting(now: number, windowMs: number): void {
+    const cutoff = now - windowMs
+    const firstLive = this.nearReporting.findIndex((t) => t >= cutoff)
+    if (firstLive === -1) this.nearReporting = []
+    else if (firstLive > 0) this.nearReporting = this.nearReporting.slice(firstLive)
   }
 }
 

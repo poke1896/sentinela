@@ -1,9 +1,10 @@
 import type { Channel, Transaction } from '../engine/types.js'
 import { haversineKm } from '../engine/geo.js'
+import { THRESHOLDS } from '../engine/rules.js'
 import { ABROAD, CR_CITIES, ELECTRONICS, FRAUD_ORIGINS, HOME_WEIGHTS, MERCHANTS, type City, type MerchantType } from './catalog.js'
 import { Random } from './random.js'
 
-export const SCENARIOS = ['card_testing', 'account_takeover', 'cloned_card', 'stolen_card_spree', 'night_atm'] as const
+export const SCENARIOS = ['card_testing', 'account_takeover', 'cloned_card', 'stolen_card_spree', 'night_atm', 'structuring', 'sim_swap'] as const
 export type Scenario = (typeof SCENARIOS)[number]
 
 export interface SimEvent {
@@ -46,6 +47,8 @@ interface Pending {
 }
 
 const MINUTE = 60_000
+/** Rate the simulator assumes (matches the engine's default) when sizing amounts relative to the reporting threshold. */
+const SIM_USD_CRC = 450
 const roundTo = (n: number, step: number) => Math.max(step, Math.round(n / step) * step)
 
 export class Simulator {
@@ -114,6 +117,8 @@ export class Simulator {
     }
     const h = r.pick(this.holders)
     if (r.chance(0.0015)) return this.bigOneOffPurchase(h)
+    if (r.chance(0.0008)) return this.travellerWithNewPhone(h)
+    if (r.chance(0.003)) return this.legitTransfer(h)
     const merchant = weightedMerchant(r)
     const amount = roundTo(r.logNormal(merchant.median * h.spend, 0.5), 50)
     if (merchant.channel !== 'ecommerce') this.maybeTravel(h)
@@ -122,7 +127,9 @@ export class Simulator {
     if (merchant.channel === 'ecommerce' && country === 'US' && merchant.mcc === '4900') country = 'CR'
     const device = merchant.channel === 'ecommerce' ? (r.chance(0.04) ? newDevice(r) : r.pick(h.devices)) : undefined
     h.legitCount += 1
-    return this.event(h, this.clock, merchant, amount, country, merchant.channel === 'ecommerce' ? undefined : city, device, null)
+    // Some customers changed their number or SIM in the last two days: a normal purchase must not trip sim_swap
+    const phone = r.chance(0.004) ? r.int(1, 47) : undefined
+    return this.event(h, this.clock, merchant, amount, country, merchant.channel === 'ecommerce' ? undefined : city, device, null, null, phone)
   }
 
   /** Owners do travel (a weekend in Liberia, a flight to Miami), but only as fast as a car or a plane. */
@@ -142,6 +149,29 @@ export class Simulator {
     h.legitCount += 1
     const amount = roundTo(this.rng.logNormal(ELECTRONICS.median, 0.4), 1000)
     return this.event(h, this.clock, ELECTRONICS, amount, 'CR', h.home, undefined, null)
+  }
+
+  /** Legitimate noise: a real traveller who just got a new phone buys online from another country (mostly small amounts). */
+  private travellerWithNewPhone(h: Cardholder): SimEvent {
+    const r = this.rng
+    h.legitCount += 1
+    const place = r.pick(ABROAD)
+    const big = r.chance(0.1)
+    const amount = big ? roundTo(r.int(100_000, 250_000), 500) : roundTo(r.logNormal(18_000 * h.spend, 0.5), 50)
+    const shop = r.chance(0.5) ? pickMerchant('4121') : pickMerchant('5999')
+    const device = newDevice(r)
+    h.devices.push(device)
+    const phone = r.chance(0.3) ? r.int(1, 47) : undefined
+    return this.event(h, this.clock, shop, amount, place.country, undefined, device, null, null, phone)
+  }
+
+  /** Legitimate noise: an ordinary online transfer (SINPE-style, MCC 4829) from a known device. */
+  private legitTransfer(h: Cardholder): SimEvent {
+    const r = this.rng
+    h.legitCount += 1
+    const amount = roundTo(r.logNormal(35_000 * h.spend, 0.6), 500)
+    const phone = r.chance(0.15) ? r.int(1, 47) : undefined
+    return this.event(h, this.clock, pickMerchant('4829'), amount, 'CR', undefined, r.pick(h.devices), null, null, phone)
   }
 
   // ------------------------------------------------------------------- attacks
@@ -178,9 +208,28 @@ export class Simulator {
         const mcc = r.pick(['5999', '6051', '4829', '5732'])
         const m = { ...pickMerchant(mcc), channel: 'ecommerce' as Channel }
         const typical = 18_000 * h.spend
-        const count = r.int(1, 2)
+        const count = r.int(1, 3)
         for (let i = 0; i < count; i++) {
-          fraud(t0 + i * r.int(2, 8) * MINUTE, m, roundTo(Math.max(150_000, typical * r.int(8, 25)), 500), origin, undefined, device)
+          // About a third of attackers probe first with a modest purchase before cashing out
+          const probe = i === 0 && count > 1 && r.chance(0.35)
+          const amount = probe ? roundTo(r.int(15_000, 60_000), 500) : roundTo(Math.max(150_000, typical * r.int(8, 25)), 500)
+          fraud(t0 + i * r.int(2, 8) * MINUTE, probe ? pickMerchant('5999') : m, amount, origin, undefined, device)
+        }
+        break
+      }
+      case 'sim_swap': {
+        // The fraudster ports the victim's number, enrolls a new phone, then moves money out at night (SINPE-style, MCC 4829)
+        const device = newDevice(r)
+        const transfer = pickMerchant('4829')
+        const night = nextNight(t0, r.int(0, 4))
+        const swappedAgo = r.int(1, 30) + r.next()
+        const count = r.int(1, 3)
+        const small = r.chance(0.25)
+        for (let i = 0; i < count; i++) {
+          const at = night + i * r.int(2, 9) * MINUTE
+          const amount = small ? roundTo(r.int(60_000, 95_000), 500) : roundTo(r.int(150_000, 800_000), 5_000)
+          const hoursAgo = Math.round((swappedAgo + (at - t0) / 3_600_000) * 10) / 10
+          this.schedule(at, (t) => this.event(h, t, transfer, amount, 'CR', undefined, device, scenario, attackId, hoursAgo))
         }
         break
       }
@@ -218,6 +267,19 @@ export class Simulator {
         }
         break
       }
+      case 'structuring': {
+        // Several withdrawals each just under the (illustrative) reporting threshold, spread over a few hours
+        const atm = pickMerchant('6011')
+        const reportingCrc = THRESHOLDS.structuring.reportingUsd * SIM_USD_CRC
+        const count = r.int(3, 5)
+        let t = t0
+        for (let i = 0; i < count; i++) {
+          const amount = Math.round(reportingCrc * (r.int(850, 950) / 1000))
+          fraud(t, atm, amount, 'CR', h.home)
+          t += r.int(20, 120) * MINUTE
+        }
+        break
+      }
     }
   }
 
@@ -238,6 +300,7 @@ export class Simulator {
     deviceId: string | undefined,
     scenario: Scenario | null,
     attackId: number | null = null,
+    phoneChangedHoursAgo?: number,
   ): SimEvent {
     this.seq += 1
     const r = this.rng
@@ -259,6 +322,7 @@ export class Simulator {
       tx.location = { lat: city.lat + (r.next() - 0.5) * 0.04, lon: city.lon + (r.next() - 0.5) * 0.04, city: city.name }
     }
     if (deviceId) tx.deviceId = deviceId
+    if (phoneChangedHoursAgo !== undefined) tx.phoneChangedHoursAgo = phoneChangedHoursAgo
     return { tx, fraud: scenario !== null, scenario, attackId, last4: h.last4 }
   }
 }

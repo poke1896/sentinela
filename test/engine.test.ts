@@ -186,6 +186,73 @@ describe('rules', () => {
   })
 })
 
+describe('account takeover and SIM swap', () => {
+  const ecom = { channel: 'ecommerce', location: undefined } as const
+  const warm = (e: FraudEngine, cardId = 'card_ato') => {
+    let at = T0
+    for (let i = 0; i < 6; i++) {
+      e.assess(tx({ cardId, at, deviceId: 'phone-1', amount: 14_000 + i * 500 }))
+      at += 3 * HOUR
+    }
+    return at
+  }
+
+  it('fires 70 on new device + new country + big payment and replaces new_device/new_country points', () => {
+    const e = new FraudEngine()
+    const at = warm(e)
+    const a = e.assess(tx({ ...ecom, cardId: 'card_ato', at, country: 'NG', deviceId: 'dev-evil', amount: 250_000 }))
+    expect(a.hits.find((h) => h.rule === 'account_takeover')?.points).toBe(70)
+    expect(a.hits.map((h) => h.rule)).not.toContain('new_device')
+    expect(a.hits.map((h) => h.rule)).not.toContain('new_country')
+  })
+
+  it('fires 45 on new device + new place with a modest payment, and nothing on a small one', () => {
+    const e = new FraudEngine()
+    const at = warm(e)
+    expect(e.assess(tx({ ...ecom, cardId: 'card_ato', at, country: 'US', deviceId: 'dev-x', amount: 40_000 })).hits.find((h) => h.rule === 'account_takeover')?.points).toBe(45)
+    expect(rules(e, tx({ ...ecom, cardId: 'card_ato', at: at + 5 * HOUR, country: 'US', deviceId: 'dev-y', amount: 3_000 }))).not.toContain('account_takeover')
+  })
+
+  it('remembers signals inside the 30-minute window but not outside it', () => {
+    const e = new FraudEngine()
+    const at = warm(e)
+    e.assess(tx({ ...ecom, cardId: 'card_ato', at, country: 'US', deviceId: 'dev-x', amount: 2_000 })) // signals, too small to fire
+    const soon = e.assess(tx({ ...ecom, cardId: 'card_ato', at: at + 10 * 60_000, deviceId: 'dev-x', amount: 150_000, merchant: { name: 'Cripto', mcc: '6051' } }))
+    expect(soon.hits.find((h) => h.rule === 'account_takeover')?.points).toBe(70)
+    const late = new FraudEngine()
+    const at2 = warm(late)
+    late.assess(tx({ ...ecom, cardId: 'card_ato', at: at2, country: 'US', deviceId: 'dev-x', amount: 2_000 }))
+    expect(rules(late, tx({ ...ecom, cardId: 'card_ato', at: at2 + 40 * 60_000, deviceId: 'dev-x', amount: 150_000 }))).not.toContain('account_takeover')
+  })
+
+  it('does not flag a traveller who uses the usual phone abroad', () => {
+    const e = new FraudEngine()
+    const at = warm(e)
+    expect(rules(e, tx({ ...ecom, cardId: 'card_ato', at, country: 'US', deviceId: 'phone-1', amount: 300_000 }))).not.toContain('account_takeover')
+  })
+
+  it('sim_swap needs the field, a transfer or big payment, and a recent change', () => {
+    const e = new FraudEngine()
+    const at = warm(e)
+    const transfer = { merchant: { name: 'Envío de dinero', mcc: '4829' }, deviceId: 'phone-1', ...ecom }
+    const hit = (extra: NonNullable<Parameters<typeof tx>[0]>) => e.assess(tx({ ...transfer, cardId: 'card_ato', ...extra })).hits.find((h) => h.rule === 'sim_swap')
+    expect(hit({ at, amount: 60_000 })).toBeUndefined() // field absent: does nothing
+    expect(hit({ at: at + HOUR, amount: 60_000, phoneChangedHoursAgo: 5 })?.points).toBe(65)
+    expect(hit({ at: at + 2 * HOUR, amount: 60_000, phoneChangedHoursAgo: 49 })).toBeUndefined()
+    expect(hit({ at: at + 3 * HOUR, amount: 5_000, merchant: { name: 'Super', mcc: '5411' }, phoneChangedHoursAgo: 5 })).toBeUndefined()
+    expect(hit({ at: at + 4 * HOUR, amount: 120_000, merchant: { name: 'Super', mcc: '5411' }, phoneChangedHoursAgo: 48 })?.points).toBe(65)
+    expect(hit({ at: at + 5 * HOUR, amount: 90_000, deviceId: 'new-phone', phoneChangedHoursAgo: 2 })?.points).toBe(80)
+  })
+
+  it('does not count the transfer twice (risky_merchant is replaced)', () => {
+    const e = new FraudEngine()
+    const at = warm(e)
+    const a = e.assess(tx({ ...ecom, cardId: 'card_ato', at, deviceId: 'phone-1', amount: 60_000, merchant: { name: 'Envío de dinero', mcc: '4829' }, phoneChangedHoursAgo: 3 }))
+    expect(a.hits.map((h) => h.rule)).toContain('sim_swap')
+    expect(a.hits.map((h) => h.rule)).not.toContain('risky_merchant')
+  })
+})
+
 describe('engine behaviour', () => {
   it('caps the score at 100 and sorts reasons by weight', () => {
     const e = new FraudEngine()

@@ -1,10 +1,11 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { requestId } from 'hono/request-id'
 import { secureHeaders } from 'hono/secure-headers'
 import { streamSSE } from 'hono/streaming'
 import type { Config } from './config.js'
+import { CREDIT_BANDS, CREDIT_KNOCKOUTS, CREDIT_SCALING, CreditRequestSchema, SCORECARD, scoreCredit } from './credit/scorecard.js'
 import { FraudEngine } from './engine/engine.js'
 import { MemoryProfileStore } from './engine/profile.js'
 import { RISKY_MCC, RULES, THRESHOLDS } from './engine/rules.js'
@@ -12,6 +13,7 @@ import { TransactionSchema } from './engine/types.js'
 import { rateLimit } from './http/rateLimit.js'
 import { ExchangeRateProvider } from './integrations/exchange-rate.js'
 import { WebhookNotifier } from './integrations/webhook.js'
+import { AuditLog } from './security/audit.js'
 import { evaluate, type Evaluation } from './sim/evaluate.js'
 import { Simulator } from './sim/simulator.js'
 import { openApiSpec } from './openapi.js'
@@ -24,6 +26,8 @@ export interface AppDeps {
   engine: FraudEngine
   exchange: ExchangeRateProvider
   notifier: WebhookNotifier | undefined
+  /** Tamper-evident log of review/block and credit decisions. */
+  audit: AuditLog
   /** Live demo stream tuning (tests shorten it). */
   stream?: { maxDurationMs?: number; warmup?: number; maxConcurrent?: number }
 }
@@ -43,7 +47,7 @@ export function buildDeps(config: Config, fetchFn: typeof fetch = fetch): AppDep
         ...(config.webhook.secret ? { secret: config.webhook.secret } : {}),
       })
     : undefined
-  return { config, engine, exchange, notifier }
+  return { config, engine, exchange, notifier, audit: new AuditLog() }
 }
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
@@ -58,7 +62,7 @@ function clientIp(c: Context, trustProxy: boolean): string {
 }
 
 export function createApp(deps: AppDeps): Hono<Env> {
-  const { config, engine, exchange, notifier } = deps
+  const { config, engine, exchange, notifier, audit } = deps
   const app = new Hono<Env>()
   const keyDigests = config.apiKeys.map(digest)
 
@@ -86,11 +90,31 @@ export function createApp(deps: AppDeps): Hono<Env> {
   const pagePaths = new Set(['/', '/app.js', '/app.css'])
   app.use((c, next) => (pagePaths.has(c.req.path) || c.req.path.startsWith('/fonts/') ? pageHeaders(c, next) : apiHeaders(c, next)))
   app.use(bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: 'payload_too_large' }, 413) }))
+  // JSON only. A cross-site <form> can only send text/plain, urlencoded or multipart, so refusing those
+  // stops a "simple request" from reaching the scoring logic without a CORS preflight.
+  app.use(async (c, next) => {
+    if (c.req.method === 'POST' && !/^application\/json\s*(;|$)/i.test(c.req.header('content-type') ?? '')) {
+      return c.json({ error: 'unsupported_media_type', message: 'Content-Type must be application/json' }, 415)
+    }
+    await next()
+  })
 
+  // Only a key that really is configured gets its own bucket. Bucketing by whatever the caller sends would let
+  // an attacker dodge the limit (and grow the table) by rotating random X-API-Key values.
+  const isValidKey = (given: string | undefined): boolean => {
+    const d = digest(given ?? '')
+    // Compare digests (fixed length) in constant time against every key, no early exit
+    let ok = false
+    for (const k of keyDigests) ok = timingSafeEqual(k, d) || ok
+    return ok
+  }
   const perClient = rateLimit({
     limit: 600,
     windowMs: 60_000,
-    keyOf: (c) => c.req.header('x-api-key') ? `key:${digest(c.req.header('x-api-key') ?? '').toString('hex')}` : `ip:${clientIp(c, config.trustProxy)}`,
+    keyOf: (c) => {
+      const given = c.req.header('x-api-key')
+      return given && isValidKey(given) ? `key:${digest(given).toString('hex')}` : `ip:${clientIp(c, config.trustProxy)}`
+    },
   })
 
   // ---- Dashboard (assets embedded at build time) ----
@@ -145,11 +169,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
       return c.json({ error: 'scoring_disabled', message: 'Configure API_KEYS to enable scoring in production' }, 503)
     }
     if (keyDigests.length > 0) {
-      const given = digest(c.req.header('x-api-key') ?? '')
-      // Compare digests (fixed length) in constant time against every key, no early exit
-      let ok = false
-      for (const k of keyDigests) ok = timingSafeEqual(k, given) || ok
-      if (!ok) return c.json({ error: 'invalid_api_key' }, 401)
+      if (!isValidKey(c.req.header('x-api-key'))) return c.json({ error: 'invalid_api_key' }, 401)
     }
     let body: unknown
     try {
@@ -163,8 +183,54 @@ export function createApp(deps: AppDeps): Hono<Env> {
     }
     const assessment = engine.assess(parsed.data)
     if (notifier) void notifier.notify(parsed.data, assessment)
+    if (assessment.decision !== 'approve') {
+      audit.append({ kind: 'tx_decision', subject: assessment.cardId, decision: assessment.decision, score: assessment.score })
+    }
     c.header('Cache-Control', 'no-store')
     return c.json(assessment)
+  })
+
+  // ---- Credit scorecard (illustrative personal-loan model; stores no applicant data) ----
+  app.get('/v1/credit/scorecard', (c) => {
+    c.header('Cache-Control', 'public, max-age=3600')
+    return c.json({
+      scorecard: SCORECARD,
+      scaling: { basePoints: CREDIT_SCALING.BASE_POINTS, baseOdds: CREDIT_SCALING.BASE_ODDS, pdo: CREDIT_SCALING.PDO },
+      bands: CREDIT_BANDS,
+      knockouts: CREDIT_KNOCKOUTS,
+    })
+  })
+
+  app.post('/v1/credit/score', perClient, async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'invalid_json' }, 400)
+    }
+    const parsed = CreditRequestSchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: 'invalid_request', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400)
+    }
+    const result = scoreCredit(parsed.data)
+    // Random short reference: lets an auditor match a decision without storing income or identity
+    const reference = `app_${randomBytes(4).toString('hex')}`
+    audit.append({ kind: 'credit_decision', subject: reference, decision: result.decision, score: result.points })
+    c.header('Cache-Control', 'no-store')
+    return c.json({ reference, ...result })
+  })
+
+  // ---- Tamper-evident audit log ----
+  app.get('/v1/audit', (c) => {
+    const requested = Math.trunc(Number(c.req.query('limit') ?? 50))
+    const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, requested)) : 50
+    c.header('Cache-Control', 'no-store')
+    return c.json({ anchor: audit.anchor, entries: audit.tail(limit) })
+  })
+
+  app.get('/v1/audit/verify', (c) => {
+    c.header('Cache-Control', 'no-store')
+    return c.json(audit.verify())
   })
 
   app.get('/openapi.json', (c) => {

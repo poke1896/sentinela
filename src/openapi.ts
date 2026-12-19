@@ -7,7 +7,7 @@ const errorResponse = (description: string) => ({ description, content: json(ref
 const decision = { type: 'string', enum: ['approve', 'review', 'block'] }
 const ruleId = {
   type: 'string',
-  enum: ['velocity', 'amount_anomaly', 'impossible_travel', 'card_testing', 'new_country', 'night_cash', 'risky_merchant', 'new_device'],
+  enum: ['velocity', 'amount_anomaly', 'impossible_travel', 'card_testing', 'new_country', 'night_cash', 'risky_merchant', 'new_device', 'structuring', 'account_takeover', 'sim_swap'],
 }
 
 export const openApiSpec = {
@@ -30,6 +30,38 @@ export const openApiSpec = {
           '422': errorResponse('Invalid transaction'),
           '429': errorResponse('Rate limit exceeded'),
         },
+      },
+    },
+    '/v1/credit/score': {
+      post: {
+        summary: 'Score a personal-loan application with the illustrative points scorecard',
+        description: 'More points means more risk. Stores no applicant data; only a random reference, the decision and the points go to the audit log.',
+        requestBody: { required: true, content: json(ref('CreditRequest')) },
+        responses: {
+          '200': { description: 'Credit decision', content: json(ref('CreditResult')) },
+          '400': errorResponse('Invalid JSON or invalid request (`issues` lists the fields)'),
+          '413': errorResponse('Payload too large (limit 16 KiB)'),
+          '429': errorResponse('Rate limit exceeded'),
+        },
+      },
+    },
+    '/v1/credit/scorecard': {
+      get: {
+        summary: 'The full scorecard: bins and points, log-odds scaling, decision bands and knockouts',
+        responses: { '200': { description: 'Scorecard', content: json({ type: 'object' }) } },
+      },
+    },
+    '/v1/audit': {
+      get: {
+        summary: 'Newest audit entries (hash chain), oldest first',
+        parameters: [{ name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200, default: 50 } }],
+        responses: { '200': { description: 'Audit entries', content: json(ref('AuditPage')) } },
+      },
+    },
+    '/v1/audit/verify': {
+      get: {
+        summary: 'Recompute the retained hash chain on the server',
+        responses: { '200': { description: 'Verification', content: json(ref('AuditVerification')) } },
       },
     },
     '/v1/evaluation': {
@@ -104,7 +136,92 @@ export const openApiSpec = {
             },
           },
           deviceId: { type: 'string', maxLength: 128 },
+          phoneChangedHoursAgo: {
+            type: 'number',
+            minimum: 0,
+            maximum: 87600,
+            description:
+              "Optional. The bank's own signal: hours since the customer's phone number or SIM was changed. 48 hours or less on a transfer (MCC 4829) or a purchase of CRC 100,000 or more adds 65 points (80 with a new device). Absent = the sim_swap rule does nothing.",
+          },
         },
+      },
+      CreditRequest: {
+        type: 'object',
+        required: ['age', 'monthlyIncomeCrc', 'employment', 'monthsInJob', 'otherMonthlyDebtCrc', 'worstDelinquency24m', 'inquiries6m', 'activeLoans', 'cardUtilization', 'amountCrc', 'termMonths'],
+        properties: {
+          age: { type: 'integer', minimum: 18, maximum: 80 },
+          monthlyIncomeCrc: { type: 'number', exclusiveMinimum: 0 },
+          employment: { type: 'string', enum: ['salaried', 'self_employed', 'pensioner', 'informal'] },
+          monthsInJob: { type: 'integer', minimum: 0 },
+          otherMonthlyDebtCrc: { type: 'number', minimum: 0 },
+          worstDelinquency24m: { type: 'string', enum: ['none', '1_30', '31_60', '61_90', '90_plus'] },
+          inquiries6m: { type: 'integer', minimum: 0 },
+          activeLoans: { type: 'integer', minimum: 0 },
+          cardUtilization: { type: 'number', minimum: 0, maximum: 1.5 },
+          amountCrc: { type: 'number', exclusiveMinimum: 0 },
+          termMonths: { type: 'integer', minimum: 6, maximum: 120 },
+          annualRatePct: { type: 'number', minimum: 1, maximum: 60, default: 18 },
+        },
+      },
+      CreditResult: {
+        type: 'object',
+        required: ['reference', 'decision', 'probabilityOfDefault', 'points', 'monthlyPaymentCrc', 'dti', 'knockout', 'breakdown', 'reasons', 'scaling'],
+        properties: {
+          reference: { type: 'string', description: 'Random applicant reference also written to the audit log' },
+          decision: { type: 'string', enum: ['approve', 'review', 'decline'] },
+          probabilityOfDefault: { type: 'number' },
+          points: { type: 'integer' },
+          monthlyPaymentCrc: { type: 'number' },
+          dti: { type: 'number' },
+          knockout: {
+            oneOf: [{ type: 'null' }, { type: 'object', properties: { reason: { type: 'string' }, reasonEn: { type: 'string' } } }],
+          },
+          breakdown: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                label: { type: 'string' },
+                labelEn: { type: 'string' },
+                bin: { type: 'string' },
+                binEn: { type: 'string' },
+                points: { type: 'integer' },
+                maxPoints: { type: 'integer' },
+              },
+            },
+          },
+          reasons: {
+            type: 'array',
+            maxItems: 3,
+            items: { type: 'object', properties: { reason: { type: 'string' }, reasonEn: { type: 'string' }, points: { type: 'integer' } } },
+          },
+          scaling: { type: 'object', properties: { basePoints: { type: 'integer' }, baseOdds: { type: 'number' }, pdo: { type: 'integer' } } },
+        },
+      },
+      AuditEntry: {
+        type: 'object',
+        required: ['seq', 'at', 'kind', 'subject', 'decision', 'score', 'prevHash', 'hash'],
+        properties: {
+          seq: { type: 'integer' },
+          at: { type: 'string', format: 'date-time' },
+          kind: { type: 'string', enum: ['tx_decision', 'credit_decision'] },
+          subject: { type: 'string', description: 'Tokenised card id or random applicant reference; never personal data' },
+          decision: { type: 'string' },
+          score: { type: 'integer' },
+          prevHash: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+          hash: { type: 'string', description: "sha256 hex of prevHash + '|' + canonical JSON (keys sorted, no whitespace) of the entry without `hash`" },
+        },
+      },
+      AuditPage: {
+        type: 'object',
+        required: ['anchor', 'entries'],
+        properties: { anchor: { type: 'string', description: 'prevHash of the oldest retained entry (64 zeros until the log is trimmed)' }, entries: { type: 'array', items: ref('AuditEntry') } },
+      },
+      AuditVerification: {
+        type: 'object',
+        required: ['ok', 'checked', 'brokenAt'],
+        properties: { ok: { type: 'boolean' }, checked: { type: 'integer' }, brokenAt: { type: ['integer', 'null'] } },
       },
       RuleHit: {
         type: 'object',

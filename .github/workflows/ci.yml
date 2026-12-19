@@ -57,6 +57,9 @@ jobs:
           for i in $(seq 1 20); do curl -fs http://localhost:8080/health && break; sleep 0.5; done
           SMOKE_API_KEY="$API_KEYS" npm run smoke
 
+      - name: Self-pentest (automated attack battery against a local in-process instance; fails on any FAIL)
+        run: npm run pentest
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -64,4 +67,5 @@ jobs:
           path: |
             coverage/
             evaluation.json
+            docs/pentest-report.md
           retention-days: 14

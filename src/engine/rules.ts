@@ -13,7 +13,30 @@ export const THRESHOLDS = {
   newCountry: { minHistory: 3, bigAbroadCrc: 200_000 },
   night: { fromHour: 0, toHour: 5, bigCrc: 150_000, atmCashCrc: 100_000 },
   newDevice: { minHistory: 3, bigCrc: 100_000 },
+  // AML "structuring": several payments just under a reporting threshold. The threshold is configurable
+  // and illustrative (not a statement of any specific regulation); it is converted with the live USD/CRC rate.
+  structuring: { reportingUsd: 10_000, bandFrom: 0.8, bandTo: 1, windowHours: 24, reviewCount: 3, blockCount: 4, reviewPoints: 60, blockPoints: 75 },
+  // Account takeover: a new device AND a new place, close in time, followed by a high-value or risky payment.
+  // farKm: a "new city" only counts when it is at least this far from the last in-person purchase.
+  accountTakeover: { windowMin: 30, minHistory: 3, farKm: 300, bigCrc: 100_000, partialMinCrc: 25_000, fullPoints: 70, partialPoints: 45 },
+  // SIM swap: relies on the optional `phoneChangedHoursAgo` field supplied by the bank. Absent = rule does nothing.
+  simSwap: { withinHours: 48, bigCrc: 100_000, transferMcc: '4829', points: 65, newDevicePoints: 80 },
 } as const
+
+/** Rules whose points are replaced (not added to) when the key rule fires, so one cause is never counted twice. */
+export const SUPERSEDED_BY: Readonly<Record<string, readonly RuleId[]>> = {
+  // account_takeover already prices "new device" and "new place": drop their separate points
+  account_takeover: ['new_device', 'new_country'],
+  // a SIM-swap transfer is already "risky by nature": the rule's own 65 points include that
+  sim_swap: ['risky_merchant'],
+}
+
+/** True when an amount sits in [bandFrom, bandTo) of the reporting threshold (80% to 99.99%). */
+export function isNearReporting(amountCrc: number, usdToCrc: number): boolean {
+  const { reportingUsd, bandFrom, bandTo } = THRESHOLDS.structuring
+  const reporting = reportingUsd * usdToCrc
+  return amountCrc >= reporting * bandFrom && amountCrc < reporting * bandTo
+}
 
 /** Merchant categories that fraudsters favour because value leaves quickly. */
 export const RISKY_MCC: Readonly<Record<string, string>> = {
@@ -31,6 +54,8 @@ export interface RuleContext {
   profile: CardProfile
   at: number
   amountCrc: number
+  /** Exchange rate in force for this evaluation. */
+  usdToCrc: number
 }
 
 export interface Rule {
@@ -234,6 +259,102 @@ const newDevice: Rule = {
   },
 }
 
+const structuring: Rule = {
+  id: 'structuring',
+  description: 'Varios pagos de la misma tarjeta, cada uno justo por debajo de un umbral de reporte configurable, en 24 horas (posible fraccionamiento).',
+  descriptionEn: 'Several payments on the same card, each just under a configurable reporting threshold, within 24 hours (possible structuring).',
+  evaluate({ profile, at, amountCrc, usdToCrc }) {
+    const { reportingUsd, bandFrom, windowHours, reviewCount, blockCount, reviewPoints, blockPoints } = THRESHOLDS.structuring
+    if (!isNearReporting(amountCrc, usdToCrc)) return null
+    const since = at - windowHours * 3_600_000
+    const count = profile.nearReporting.filter((t) => t >= since).length + 1
+    if (count < reviewCount) return null
+    const reporting = reportingUsd * usdToCrc
+    const pct = Math.round(bandFrom * 100)
+    return {
+      rule: 'structuring',
+      points: count >= blockCount ? blockPoints : reviewPoints,
+      reason: `${count} pagos en ${windowHours} horas, cada uno entre ${pct}% y 99,99% del umbral de reporte (${crc(reporting)})`,
+      reasonEn: `${count} payments in ${windowHours} hours, each between ${pct}% and 99.99% of the reporting threshold (${crcEn(reporting)})`,
+    }
+  },
+}
+
+/** Is this device new for a card that has an established history? Shared by new_device, account_takeover and sim_swap. */
+function isNewDevice(tx: Transaction, profile: CardProfile, minHistory: number): boolean {
+  return Boolean(tx.deviceId) && profile.devices.size > 0 && profile.approvedCount >= minHistory && !profile.devices.has(tx.deviceId ?? '')
+}
+
+/** "New place" for this attempt: a country the card never used, or a new city far from the last in-person purchase. */
+function newPlace(ctx: RuleContext): { place: boolean; label: string; labelEn: string } {
+  const { tx, profile } = ctx
+  const { minHistory, farKm } = THRESHOLDS.accountTakeover
+  if (profile.approvedCount < minHistory) return { place: false, label: '', labelEn: '' }
+  if (!profile.countries.has(tx.country)) return { place: true, label: countryName(tx.country), labelEn: countryNameEn(tx.country) }
+  const last = profile.lastPresent
+  if (tx.location && tx.channel !== 'ecommerce' && last && tx.location.city && tx.location.city !== last.city && haversineKm(last, tx.location) >= farKm) {
+    return { place: true, label: tx.location.city, labelEn: tx.location.city }
+  }
+  return { place: false, label: '', labelEn: '' }
+}
+
+/** What this attempt adds to the account-takeover picture. The engine stores it so later attempts in the window can see it. */
+export function accountSignals(ctx: RuleContext): { device: boolean; place: boolean } {
+  return { device: isNewDevice(ctx.tx, ctx.profile, THRESHOLDS.accountTakeover.minHistory), place: newPlace(ctx).place }
+}
+
+const accountTakeover: Rule = {
+  id: 'account_takeover',
+  description: 'Dispositivo nuevo y lugar nuevo (país o ciudad lejana) en pocos minutos, seguidos de un pago grande o de comercio de riesgo: la tarjeta parece en manos de otra persona.',
+  descriptionEn: 'A new device and a new place (country or distant city) within minutes, followed by a big or risky payment: the account looks to be in someone else’s hands.',
+  evaluate(ctx) {
+    const { tx, profile, at, amountCrc } = ctx
+    const { windowMin, bigCrc, partialMinCrc, fullPoints, partialPoints } = THRESHOLDS.accountTakeover
+    const now = accountSignals(ctx)
+    const since = at - windowMin * 60_000
+    const past = profile.signals.filter((s) => s.at >= since)
+    const device = now.device || past.some((s) => s.device)
+    const place = now.place || past.some((s) => s.place)
+    const risky = amountCrc >= bigCrc || tx.merchant.mcc in RISKY_MCC
+    // New device is the anchor: a traveller paying abroad from their usual phone is not flagged here
+    // The anchor is "new device AND new place". A new device with only a big payment stays with new_device
+    // (15 points), which would otherwise never fire.
+    if (!device || !place) return null
+    // Without the third signal (big or risky payment) a non-trivial payment is needed, so a ₡3,000 ride in Miami on a new phone passes
+    if (!risky && amountCrc < partialMinCrc) return null
+    const where = newPlace(ctx)
+    const full = risky
+    const parts = [device ? 'dispositivo nuevo' : '', place ? 'lugar nuevo' : '', risky ? 'pago grande o de riesgo' : ''].filter(Boolean)
+    const partsEn = [device ? 'new device' : '', place ? 'new place' : '', risky ? 'big or risky payment' : ''].filter(Boolean)
+    return {
+      rule: 'account_takeover',
+      points: full ? fullPoints : partialPoints,
+      reason: `Posible toma de cuenta: ${parts.join(' + ')} en ${windowMin} min${where.place ? ` (${where.label})` : ''}, por ${crc(amountCrc)}`,
+      reasonEn: `Possible account takeover: ${partsEn.join(' + ')} within ${windowMin} min${where.place ? ` (${where.labelEn})` : ''}, for ${crcEn(amountCrc)}`,
+    }
+  },
+}
+
+const simSwap: Rule = {
+  id: 'sim_swap',
+  description: 'El banco informa que el número de teléfono o la SIM del cliente cambió hace 48 horas o menos, y ahora hay una transferencia o un pago grande (posible intercepción de códigos de un solo uso).',
+  descriptionEn: 'The bank reports the customer’s phone number or SIM changed 48 hours ago or less, and now there is a transfer or a big payment (possible interception of one-time codes).',
+  evaluate({ tx, profile, amountCrc }) {
+    const { withinHours, bigCrc, transferMcc, points, newDevicePoints } = THRESHOLDS.simSwap
+    const hours = tx.phoneChangedHoursAgo
+    if (hours === undefined || hours > withinHours) return null
+    if (tx.merchant.mcc !== transferMcc && amountCrc < bigCrc) return null
+    const newDev = isNewDevice(tx, profile, THRESHOLDS.newDevice.minHistory)
+    const h = Math.round(hours * 10) / 10
+    return {
+      rule: 'sim_swap',
+      points: newDev ? newDevicePoints : points,
+      reason: `Teléfono o SIM cambiado hace ${h} h, ahora ${tx.merchant.mcc === transferMcc ? 'una transferencia' : 'un pago'} de ${crc(amountCrc)}${newDev ? ' desde un dispositivo nuevo' : ''}`,
+      reasonEn: `Phone or SIM changed ${h} h ago, now ${tx.merchant.mcc === transferMcc ? 'a transfer' : 'a payment'} of ${crcEn(amountCrc)}${newDev ? ' from a new device' : ''}`,
+    }
+  },
+}
+
 export const RULES: readonly Rule[] = [
   velocity,
   amountAnomaly,
@@ -243,4 +364,7 @@ export const RULES: readonly Rule[] = [
   nightCash,
   riskyMerchant,
   newDevice,
+  structuring,
+  accountTakeover,
+  simSwap,
 ]

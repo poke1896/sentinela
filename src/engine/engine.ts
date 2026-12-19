@@ -1,5 +1,5 @@
 import { MemoryProfileStore, type ProfileStore } from './profile.js'
-import { RULES, THRESHOLDS, type Rule } from './rules.js'
+import { accountSignals, isNearReporting, RULES, SUPERSEDED_BY, THRESHOLDS, type Rule } from './rules.js'
 import type { Assessment, Decision, RuleHit, Transaction } from './types.js'
 
 export interface EngineOptions {
@@ -45,16 +45,23 @@ export class FraudEngine {
 
   assess(tx: Transaction): Assessment {
     const at = Date.parse(tx.timestamp)
-    const amountCrc = tx.currency === 'USD' ? tx.amount * this.usdToCrc() : tx.amount
+    const usdToCrc = this.usdToCrc()
+    const amountCrc = tx.currency === 'USD' ? tx.amount * usdToCrc : tx.amount
     const profile = this.store.get(tx.cardId)
     profile.prune(at, WINDOW_MS)
+    profile.pruneNearReporting(at, THRESHOLDS.structuring.windowHours * 3_600_000)
 
-    const ctx = { tx, profile, at, amountCrc }
-    const hits: RuleHit[] = []
+    profile.pruneSignals(at, THRESHOLDS.accountTakeover.windowMin * 60_000)
+
+    const ctx = { tx, profile, at, amountCrc, usdToCrc }
+    let hits: RuleHit[] = []
     for (const rule of this.rules) {
       const hit = rule.evaluate(ctx)
       if (hit) hits.push(hit)
     }
+    // No double counting: when a combined rule fires, the simpler rules it already prices lose their own points
+    const covered = new Set(hits.flatMap((h) => SUPERSEDED_BY[h.rule] ?? []))
+    if (covered.size > 0) hits = hits.filter((h) => !covered.has(h.rule))
     hits.sort((a, b) => b.points - a.points)
     const score = Math.min(100, hits.reduce((sum, h) => sum + h.points, 0))
     const decision = decide(score)
@@ -62,6 +69,9 @@ export class FraudEngine {
     // Every attempt counts for velocity, but only approved payments teach the profile
     // what "normal" looks like: a payment waiting for an analyst may be the attacker.
     profile.recent.push({ at, amountCrc })
+    const signal = accountSignals(ctx)
+    if (signal.device || signal.place) profile.signals.push({ at, ...signal })
+    if (isNearReporting(amountCrc, usdToCrc)) profile.nearReporting.push(at)
     if (decision === 'approve') {
       profile.logAmount.push(Math.log(amountCrc))
       profile.countries.add(tx.country)
