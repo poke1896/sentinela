@@ -136,12 +136,51 @@ que el cliente cambió su número o su SIM; activa la regla `sim_swap`. Las ruta
 | `GET /v1/evaluation` | Precisión, alcance y detección por tipo de ataque sobre 20 000 transacciones etiquetadas. |
 | `POST /v1/credit/score` | Puntaje de crédito explicable para un préstamo personal (ver abajo). Mismo límite de tasa que `/v1/transactions`; no guarda datos del solicitante. |
 | `GET /v1/credit/scorecard` | La tarjeta de puntaje completa: rangos, puntos, escala, bandas y reglas de exclusión. |
+| `POST /v1/auth/assess` | Puntúa un evento de inicio de sesión (ataques de identidad, ver abajo). Mismo límite de tasa y esquema estricto; no guarda nombres de cuenta en la bitácora. |
+| `GET /v1/auth/rules` | Reglas de identidad con su táctica y técnica MITRE ATT&CK, umbrales y parámetros. |
+| `GET /v1/auth/evaluation` | Precisión y detección por regla y por escenario sobre tráfico de acceso simulado y etiquetado. |
 | `GET /v1/audit?limit=50` | Últimas entradas (máx. 200) de la bitácora a prueba de manipulación, la más nueva al final. |
 | `GET /v1/audit/verify` | Recalcula la cadena de hashes en el servidor: `{ ok, checked, brokenAt }`. |
 | `GET /v1/rules` | Reglas, umbrales y parámetros. |
 | `GET /v1/exchange-rate` | Tipo de cambio en uso y su origen. |
 | `GET /openapi.json` | Especificación OpenAPI 3.1 de toda la API. |
 | `GET /health` | Estado, tarjetas en memoria, tipo de cambio y entregas de webhooks. |
+
+## Detección de ataques de identidad (Active Directory / inicio de sesión)
+
+![Vista Accesos](docs/screenshot-identity.png)
+
+Módulo **defensivo** (equipo azul): lee eventos de autenticación que los propios sistemas del banco ya producen y suma
+puntos de riesgo, con la misma lógica explicable y las mismas bandas que el motor de tarjetas (revisión desde 40,
+bloqueo desde 70). No contiene herramientas que ataquen a terceros, ni código de explotación, ni recolección de
+credenciales: todo corre contra esta instancia local, con datos simulados. **La detección es ilustrativa**: los
+umbrales son un punto de partida para ajustar con datos propios, y no sustituyen un SIEM ni una prueba independiente.
+
+`POST /v1/auth/assess` recibe `{ user, sourceIp, country, asn?, at?, outcome, mfa, newDevice, privileged, serviceAccount, authProtocol?, spnRequested? }`
+(esquema estricto: una clave desconocida recibe 422) y devuelve `{ user, sourceIp, score, decision, hits, evaluatedAt }`.
+
+| Regla | Comportamiento que detecta (técnica MITRE ATT&CK) | Puntos |
+|---|---|---|
+| `password_spray` | 5 o más cuentas distintas con fallos desde una misma dirección en 30 min (10 bloquean); o 15 / 30 desde una misma red (ASN). Rociado de contraseñas, credenciales | 45 / 75 |
+| `brute_force` | 5 fallos en una cuenta en 10 min (10 bloquean). Adivinación de contraseñas | 40 / 70 |
+| `mfa_fatigue` | Segundo factor aceptado tras 3 o más solicitudes rechazadas en 15 min (bloquea); o 5 sin aprobar (revisión). Bombardeo de solicitudes de segundo factor | 45 / 75 |
+| `impossible_travel_login` | Dos accesos exitosos en países a 500 km o más, a más de 900 km/h implícitos (reutiliza `geo.ts`). Cuenta válida desde otro lugar | 60 / 75 |
+| `kerberoasting_signal` | Una cuenta de usuario normal pide 5 o más tiquetes de servicio (SPN) por Kerberos en 10 min (10 bloquean). Kerberoasting | 55 / 75 |
+| `ntlm_downgrade` | Cuenta privilegiada o de servicio con NTLM en lugar de Kerberos. Uso de material de autenticación alterno | 55 (éxito) / 35 |
+| `new_country_privileged` | Cuenta privilegiada o de servicio desde un país nunca visto (con 3 accesos previos aprobados). Cuentas válidas | 55 |
+| `service_account_interactive` | Cuenta de servicio con acceso interactivo exitoso desde un dispositivo nuevo. Cuentas válidas | 65 |
+
+Como en el motor de tarjetas, el perfil solo aprende de accesos aprobados, y la memoria es acotada (LRU). Cada decisión
+de revisión o bloqueo se agrega a la bitácora con un sujeto opaco (hash con clave del nombre de cuenta): ni el nombre ni la
+dirección quedan registrados. La vista **Accesos** (`#/identity`) permite probar escenarios (rociado, Kerberoasting, viaje
+imposible, acceso legítimo) y muestra la tabla de tácticas MITRE ATT&CK vigiladas.
+
+Calidad medida sobre tráfico simulado (semilla 2026, `GET /v1/auth/evaluation`): 90 ataques inyectados (ocho
+comportamientos) y ruido legítimo (errores de tecleo, un segundo factor rechazado por error, viajes reales, una oficina
+detrás de una sola dirección, un administrador de viaje, una cuenta de servicio heredada con NTLM). Se detuvieron 81
+de 90 ataques (90 %), con precisión de alertas de 95 % y 0,5 % de falsas alarmas. Los ataques lentos (por debajo del
+umbral a propósito) se escapan, y `ntlm_downgrade` tiene la menor precisión (62 %) por la cuenta heredada: es el costo
+honesto de medir contra ruido realista, y el simulador y las reglas los escribió la misma persona.
 
 ## Puntaje de crédito
 
@@ -226,7 +265,7 @@ npm run pentest      # imprime la tabla y regenera docs/pentest-report.md y docs
 Cubre, con categoría OWASP API Top 10 2023 / Top 10 2021 en cada prueba: inyección (SQL, NoSQL, scripts, plantillas,
 recorrido de rutas, `__proto__` y `constructor.prototype`) en todos los campos de texto, asignación masiva, confusión
 de tipos y desbordes, límite de tamaño (413), tipo de contenido (415) y JSON mal formado, límite de tasa (429),
-manipulación de métodos HTTP, cabeceras de seguridad en todas las rutas, CORS con un origen ajeno, tope de flujos SSE
+manipulación de métodos HTTP, esquemas estrictos (claves desconocidas rechazadas), el endpoint de identidad (inyección en cuenta y dirección, asignación masiva de `decision`/`score`, límites, ausencia de datos personales en la bitácora), cabeceras de seguridad en todas las rutas (incluida `Cache-Control: no-store` por defecto en la API), CORS con un origen ajeno, tope de flujos SSE
 (503), detección de manipulación de la bitácora y ausencia de trazas internas en los errores. El informe generado se
 incluye en el repositorio ([`docs/pentest-report.md`](docs/pentest-report.md)) y un resumen aparece en la vista
 Seguridad. El mismo ataque corre dentro de `npm test`, así que cualquier FALLA rompe el build.
@@ -259,6 +298,7 @@ Variables en [`.env.example`](.env.example).
 
 ```
 src/engine/        motor: reglas, perfil por tarjeta, estadística (Welford), geografía
+src/identity/      detección de ataques de identidad: perfiles, reglas, umbrales, motor
 src/credit/        tarjeta de puntaje de crédito (puntos, PD, bandas)
 src/security/      bitácora de auditoría con cadena de hashes
 scripts/pentest.ts batería de ataques contra la instancia local (genera docs/pentest-report.md)

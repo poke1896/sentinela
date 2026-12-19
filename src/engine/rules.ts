@@ -1,3 +1,4 @@
+import { IDENTITY_THRESHOLDS } from '../identity/thresholds.js'
 import { costaRicaHour, haversineKm } from './geo.js'
 import type { CardProfile } from './profile.js'
 import type { RuleHit, RuleId, Transaction } from './types.js'
@@ -21,6 +22,8 @@ export const THRESHOLDS = {
   accountTakeover: { windowMin: 30, minHistory: 3, farKm: 300, bigCrc: 100_000, partialMinCrc: 25_000, fullPoints: 70, partialPoints: 45 },
   // SIM swap: relies on the optional `phoneChangedHoursAgo` field supplied by the bank. Absent = rule does nothing.
   simSwap: { withinHours: 48, bigCrc: 100_000, transferMcc: '4829', points: 65, newDevicePoints: 80 },
+  // Identity (authentication) engine: see src/identity. Same review/block bands as above.
+  identity: IDENTITY_THRESHOLDS,
 } as const
 
 /** Rules whose points are replaced (not added to) when the key rule fires, so one cause is never counted twice. */

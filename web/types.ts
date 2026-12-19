@@ -1,7 +1,7 @@
 export type Decision = 'approve' | 'review' | 'block'
 export type Channel = 'pos' | 'atm' | 'ecommerce'
 export type Lang = 'es' | 'en'
-export type Route = 'overview' | 'transactions' | 'queue' | 'rules' | 'performance' | 'api' | 'credit' | 'security'
+export type Route = 'overview' | 'transactions' | 'queue' | 'rules' | 'performance' | 'api' | 'credit' | 'security' | 'identity'
 export type StreamStatus = 'connecting' | 'live' | 'reconnecting' | 'paused'
 
 export interface CardProfile {

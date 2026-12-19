@@ -10,7 +10,10 @@ export function rateLimit(options: {
   windowMs: number
   keyOf: (c: Parameters<MiddlewareHandler>[0]) => string
   now?: () => number
+  /** Hard cap on tracked keys: past it the oldest keys are dropped, so spoofed keys cannot grow memory without limit. */
+  maxKeys?: number
 }): MiddlewareHandler {
+  const maxKeys = options.maxKeys ?? 50_000
   const now = options.now ?? Date.now
   const hits = new Map<string, { count: number; resetAt: number }>()
 
@@ -23,6 +26,11 @@ export function rateLimit(options: {
     const window = entry && entry.resetAt > t ? entry : { count: 0, resetAt: t + options.windowMs }
     window.count += 1
     hits.set(key, window)
+    while (hits.size > maxKeys) {
+      const oldest = hits.keys().next().value
+      if (oldest === undefined) break
+      hits.delete(oldest)
+    }
 
     const remaining = Math.max(0, options.limit - window.count)
     c.header('RateLimit-Limit', String(options.limit))

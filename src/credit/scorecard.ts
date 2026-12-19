@@ -8,7 +8,8 @@ import { z } from 'zod'
 
 const MAX_CRC = 1_000_000_000_000
 
-export const CreditRequestSchema = z.object({
+/** Strict: unknown keys are rejected (400), so a caller cannot set server-owned fields such as `decision` or `reference`. */
+export const CreditRequestSchema = z.strictObject({
   age: z.number().int().min(18).max(80),
   monthlyIncomeCrc: z.number().positive().max(MAX_CRC),
   employment: z.enum(['salaried', 'self_employed', 'pensioner', 'informal']),

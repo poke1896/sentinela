@@ -9,7 +9,7 @@ import { empty, pageIntro, panel, th } from './ui.js'
 interface AuditEntry {
   seq: number
   at: string
-  kind: 'tx_decision' | 'credit_decision'
+  kind: 'tx_decision' | 'credit_decision' | 'auth_decision'
   subject: string
   decision: string
   score: number
@@ -212,7 +212,7 @@ function auditTable(list: readonly AuditEntry[]): HTMLElement {
       { class: `row-static${broken ? ' row-broken' : ''}${tamper && e.seq === tamper.seq ? ' row-edited' : ''}` },
       el('td', { class: 'mono' }, `#${e.seq}`),
       el('td', { class: 'mono nowrap' }, clock(e.at)),
-      el('td', {}, e.kind === 'credit_decision' ? t('kindCredit') : t('kindTx')),
+      el('td', {}, e.kind === 'credit_decision' ? t('kindCredit') : e.kind === 'auth_decision' ? t('kindAuth') : t('kindTx')),
       el('td', { class: 'mono' }, e.subject),
       el('td', {}, decisionBadge(e)),
       el('td', { class: 'mono num-r' }, num(e.score)),

@@ -9,13 +9,13 @@ import { createHash } from 'node:crypto'
  * Limitation: an attacker who controls the whole process can rewrite the chain and the anchor; for
  * stronger guarantees publish the latest hash to an external, append-only store.
  *
- * Entries never hold personal data: `subject` is a tokenised card id or a random applicant reference.
+ * Entries never hold personal data: `subject` is a tokenised card id, a random applicant reference or a keyed hash of an account name.
  */
 
 export const GENESIS_HASH = '0'.repeat(64)
 export const MAX_ENTRIES = 2_000
 
-export type AuditKind = 'tx_decision' | 'credit_decision'
+export type AuditKind = 'tx_decision' | 'credit_decision' | 'auth_decision'
 
 export interface AuditEntry {
   seq: number

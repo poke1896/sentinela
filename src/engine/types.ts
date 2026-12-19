@@ -8,7 +8,8 @@ export type Currency = z.infer<typeof Currency>
 export const Channel = z.enum(['pos', 'atm', 'ecommerce'])
 export type Channel = z.infer<typeof Channel>
 
-export const TransactionSchema = z.object({
+/** Strict: unknown keys are rejected (422), so a caller cannot smuggle server-owned fields such as `decision` or `score`. */
+export const TransactionSchema = z.strictObject({
   id: z.string().min(1).max(64),
   cardId: z.string().regex(/^[A-Za-z0-9_-]{4,64}$/, 'cardId must be 4-64 url-safe characters'),
   /** Positive amount in minor-unit-free decimal form (e.g. 15250.5). */
@@ -17,7 +18,7 @@ export const TransactionSchema = z.object({
   /** ISO 8601 timestamp with offset. */
   timestamp: z.iso.datetime({ offset: true }),
   channel: Channel,
-  merchant: z.object({
+  merchant: z.strictObject({
     name: z.string().min(1).max(120),
     /** ISO-18245 merchant category code. */
     mcc: z.string().regex(/^\d{4}$/),
@@ -25,7 +26,7 @@ export const TransactionSchema = z.object({
   /** ISO-3166 alpha-2 country of the merchant / terminal. */
   country: z.string().regex(/^[A-Z]{2}$/),
   location: z
-    .object({
+    .strictObject({
       lat: z.number().min(-90).max(90),
       lon: z.number().min(-180).max(180),
       city: z.string().max(80).optional(),

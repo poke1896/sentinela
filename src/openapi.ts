@@ -10,6 +10,11 @@ const ruleId = {
   enum: ['velocity', 'amount_anomaly', 'impossible_travel', 'card_testing', 'new_country', 'night_cash', 'risky_merchant', 'new_device', 'structuring', 'account_takeover', 'sim_swap'],
 }
 
+const authRuleId = {
+  type: 'string',
+  enum: ['password_spray', 'brute_force', 'mfa_fatigue', 'impossible_travel_login', 'kerberoasting_signal', 'ntlm_downgrade', 'new_country_privileged', 'service_account_interactive'],
+}
+
 export const openApiSpec = {
   openapi: '3.1.0',
   info: {
@@ -43,6 +48,34 @@ export const openApiSpec = {
           '413': errorResponse('Payload too large (limit 16 KiB)'),
           '429': errorResponse('Rate limit exceeded'),
         },
+      },
+    },
+    '/v1/auth/assess': {
+      post: {
+        summary: 'Score one authentication event for identity attacks (Active Directory / sign-in)',
+        description:
+          'Defensive and illustrative. More points means more risk; review from 40, block from 70. The engine reads events the bank\'s own systems produced and keeps a small in-memory profile per account and per source. Unknown keys are rejected (strict schema). Review and block decisions go to the audit log with an opaque, keyed-hash subject: the account name and the address are never stored there.',
+        requestBody: { required: true, content: json(ref('AuthEvent')) },
+        responses: {
+          '200': { description: 'Assessment', content: json(ref('AuthAssessment')) },
+          '400': errorResponse('Invalid JSON'),
+          '413': errorResponse('Payload too large (limit 16 KiB)'),
+          '415': errorResponse('Content-Type must be application/json'),
+          '422': errorResponse('Invalid event or unknown keys (`issues` lists the fields)'),
+          '429': errorResponse('Rate limit exceeded'),
+        },
+      },
+    },
+    '/v1/auth/rules': {
+      get: {
+        summary: 'Identity rules with their MITRE ATT&CK tactic and technique names, thresholds and parameters',
+        responses: { '200': { description: 'Identity rule catalogue', content: json({ type: 'object' }) } },
+      },
+    },
+    '/v1/auth/evaluation': {
+      get: {
+        summary: 'Precision and recall of the identity rules on labelled simulated sign-in traffic',
+        responses: { '200': { description: 'Identity evaluation', content: json({ type: 'object' }) } },
       },
     },
     '/v1/credit/scorecard': {
@@ -205,7 +238,7 @@ export const openApiSpec = {
         properties: {
           seq: { type: 'integer' },
           at: { type: 'string', format: 'date-time' },
-          kind: { type: 'string', enum: ['tx_decision', 'credit_decision'] },
+          kind: { type: 'string', enum: ['tx_decision', 'credit_decision', 'auth_decision'] },
           subject: { type: 'string', description: 'Tokenised card id or random applicant reference; never personal data' },
           decision: { type: 'string' },
           score: { type: 'integer' },
@@ -227,6 +260,40 @@ export const openApiSpec = {
         type: 'object',
         required: ['rule', 'points', 'reason', 'reasonEn'],
         properties: { rule: ruleId, points: { type: 'integer' }, reason: { type: 'string' }, reasonEn: { type: 'string' } },
+      },
+      AuthEvent: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['user', 'sourceIp', 'country', 'outcome', 'mfa', 'newDevice', 'privileged', 'serviceAccount'],
+        properties: {
+          user: { type: 'string', pattern: '^[A-Za-z0-9_.@-]{1,64}$' },
+          sourceIp: { type: 'string', description: 'IPv4 or IPv6 address of the source' },
+          country: { type: 'string', pattern: '^[A-Z]{2}$' },
+          asn: { type: 'integer', minimum: 1, maximum: 4294967295 },
+          at: { type: 'string', format: 'date-time', description: 'Defaults to the server clock' },
+          outcome: { type: 'string', enum: ['success', 'failure'] },
+          mfa: { type: 'string', enum: ['none', 'passed', 'failed'] },
+          newDevice: { type: 'boolean' },
+          privileged: { type: 'boolean' },
+          serviceAccount: { type: 'boolean' },
+          authProtocol: { type: 'string', enum: ['password', 'kerberos', 'ntlm', 'oauth'] },
+          spnRequested: { type: 'boolean' },
+        },
+      },
+      AuthAssessment: {
+        type: 'object',
+        required: ['user', 'sourceIp', 'score', 'decision', 'hits', 'evaluatedAt'],
+        properties: {
+          user: { type: 'string' },
+          sourceIp: { type: 'string' },
+          score: { type: 'integer', minimum: 0, maximum: 100 },
+          decision,
+          hits: {
+            type: 'array',
+            items: { type: 'object', properties: { rule: authRuleId, points: { type: 'integer' }, reason: { type: 'string' }, reasonEn: { type: 'string' } } },
+          },
+          evaluatedAt: { type: 'string', format: 'date-time' },
+        },
       },
       Assessment: {
         type: 'object',

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { isIP } from 'node:net'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { requestId } from 'hono/request-id'
@@ -9,12 +10,16 @@ import { CREDIT_BANDS, CREDIT_KNOCKOUTS, CREDIT_SCALING, CreditRequestSchema, SC
 import { FraudEngine } from './engine/engine.js'
 import { MemoryProfileStore } from './engine/profile.js'
 import { RISKY_MCC, RULES, THRESHOLDS } from './engine/rules.js'
+import { auditSubject, IdentityEngine } from './identity/engine.js'
+import { AUTH_RULES } from './identity/rules.js'
+import { AuthEventSchema } from './identity/types.js'
 import { TransactionSchema } from './engine/types.js'
 import { rateLimit } from './http/rateLimit.js'
 import { ExchangeRateProvider } from './integrations/exchange-rate.js'
 import { WebhookNotifier } from './integrations/webhook.js'
 import { AuditLog } from './security/audit.js'
 import { evaluate, type Evaluation } from './sim/evaluate.js'
+import { evaluateIdentity, type IdentityEvaluation } from './sim/identity-evaluate.js'
 import { Simulator } from './sim/simulator.js'
 import { openApiSpec } from './openapi.js'
 import { assets, fonts } from './web/assets.generated.js'
@@ -24,9 +29,11 @@ type Env = { Variables: { requestId: string } }
 export interface AppDeps {
   config: Config
   engine: FraudEngine
+  /** Authentication-event scorer (Active Directory / sign-in attack detection). */
+  identity: IdentityEngine
   exchange: ExchangeRateProvider
   notifier: WebhookNotifier | undefined
-  /** Tamper-evident log of review/block and credit decisions. */
+  /** Tamper-evident log of review/block, auth and credit decisions. */
   audit: AuditLog
   /** Live demo stream tuning (tests shorten it). */
   stream?: { maxDurationMs?: number; warmup?: number; maxConcurrent?: number }
@@ -47,7 +54,7 @@ export function buildDeps(config: Config, fetchFn: typeof fetch = fetch): AppDep
         ...(config.webhook.secret ? { secret: config.webhook.secret } : {}),
       })
     : undefined
-  return { config, engine, exchange, notifier, audit: new AuditLog() }
+  return { config, engine, identity: new IdentityEngine(), exchange, notifier, audit: new AuditLog() }
 }
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
@@ -55,14 +62,15 @@ const digest = (s: string) => createHash('sha256').update(s).digest()
 function clientIp(c: Context, trustProxy: boolean): string {
   if (trustProxy) {
     const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    if (forwarded) return forwarded
+    // Only a well-formed address is used as a rate-limit key: free text from a header must not pick buckets
+    if (forwarded && isIP(forwarded) !== 0) return forwarded
   }
   const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming
   return incoming?.socket?.remoteAddress ?? 'unknown'
 }
 
 export function createApp(deps: AppDeps): Hono<Env> {
-  const { config, engine, exchange, notifier, audit } = deps
+  const { config, engine, identity, exchange, notifier, audit } = deps
   const app = new Hono<Env>()
   const keyDigests = config.apiKeys.map(digest)
 
@@ -89,6 +97,11 @@ export function createApp(deps: AppDeps): Hono<Env> {
   })
   const pagePaths = new Set(['/', '/app.js', '/app.css'])
   app.use((c, next) => (pagePaths.has(c.req.path) || c.req.path.startsWith('/fonts/') ? pageHeaders(c, next) : apiHeaders(c, next)))
+  // API answers default to no-store; routes that are meant to be cached (rates, scorecard, spec) set their own value
+  app.use(async (c, next) => {
+    await next()
+    if (!pagePaths.has(c.req.path) && !c.req.path.startsWith('/fonts/') && !c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store')
+  })
   app.use(bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: 'payload_too_large' }, 413) }))
   // JSON only. A cross-site <form> can only send text/plain, urlencoded or multipart, so refusing those
   // stops a "simple request" from reaching the scoring logic without a CORS preflight.
@@ -218,6 +231,52 @@ export function createApp(deps: AppDeps): Hono<Env> {
     audit.append({ kind: 'credit_decision', subject: reference, decision: result.decision, score: result.points })
     c.header('Cache-Control', 'no-store')
     return c.json({ reference, ...result })
+  })
+
+  // ---- Identity: authentication-event scoring (defensive; reads events the bank's own systems produced) ----
+  app.get('/v1/auth/rules', (c) => {
+    c.header('Cache-Control', 'public, max-age=3600')
+    return c.json({
+      thresholds: { review: THRESHOLDS.review, block: THRESHOLDS.block },
+      rules: AUTH_RULES.map((r) => ({
+        id: r.id,
+        description: r.description,
+        descriptionEn: r.descriptionEn,
+        tactic: r.tactic,
+        tacticEn: r.tacticEn,
+        technique: r.technique,
+        techniqueEn: r.techniqueEn,
+        points: r.points,
+      })),
+      parameters: THRESHOLDS.identity,
+    })
+  })
+
+  app.post('/v1/auth/assess', perClient, async (c) => {
+    let body: unknown
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'invalid_json' }, 400)
+    }
+    const parsed = AuthEventSchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: 'invalid_auth_event', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 422)
+    }
+    const assessment = identity.assess(parsed.data)
+    if (assessment.decision !== 'approve') {
+      // The audit subject is a keyed hash of the account name: the log never holds the name or the source address
+      audit.append({ kind: 'auth_decision', subject: auditSubject(parsed.data.user), decision: assessment.decision, score: assessment.score })
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.json(assessment)
+  })
+
+  let cachedIdentityEvaluation: IdentityEvaluation | undefined
+  app.get('/v1/auth/evaluation', (c) => {
+    cachedIdentityEvaluation ??= evaluateIdentity(2026)
+    c.header('Cache-Control', 'public, max-age=3600')
+    return c.json(cachedIdentityEvaluation)
   })
 
   // ---- Tamper-evident audit log ----
