@@ -9,4 +9,5 @@ description = "test fixture secrets"
 regexes = [
   '''test-api-key-[0-9a-f]+''',
   '''webhook-secret-for-tests-[0-9]+''',
+  '''(pentest|wrong|regression)-key-[0-9a-z]+''',
 ]
